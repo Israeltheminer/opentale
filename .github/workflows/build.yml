@@ -146,6 +146,7 @@ jobs:
       stack: ${{ steps.services.outputs.stack }}
       storybook: ${{ steps.services.outputs.storybook }}
       image_tag: ${{ steps.tag.outputs.value }}
+      repo_lower: ${{ steps.tag.outputs.repo_lower }}
       # The commit every job builds and tests. `candidate_sha` is that same
       # commit in a release-candidate run and empty otherwise, so a checkout
       # given it as `ref` keeps its event's default everywhere else.
@@ -254,6 +255,7 @@ jobs:
           else
             echo "value=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           fi
+          echo "repo_lower=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
   # Build each compose-stack service's Docker image and push to GHCR.
@@ -449,7 +451,7 @@ jobs:
           # it holds as gzip stay gzip, and re-encoding them would cost every
           # build that time again.
           outputs: type=image,compression=zstd,compression-level=3,oci-mediatypes=true
-          tags: ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
+          tags: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
           build-args: |
             VERSION=${{ needs.changes.outputs.image_tag }}
             ${{ matrix.service == 'platform' && format('AUTOMATION_WRITER_PROTOCOL={0}', steps.meta.outputs.automation-protocol) || '' }}
@@ -458,7 +460,7 @@ jobs:
           # shipped instead of rebuilding every one of them.
           cache-from: |
             type=gha,scope=${{ matrix.service }}
-            type=registry,ref=${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}-buildcache:amd64
+            type=registry,ref=${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}-buildcache:amd64
           # Publish the large shared stack cache only from main. PR-local
           # exports took 148s and cannot seed other PRs; old candidates must
           # not overwrite the current main cache.
@@ -494,7 +496,7 @@ jobs:
       # repeats the image config's metadata is worth publishing.
       - name: Verify image annotations
         env:
-          IMAGE: ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}
+          IMAGE: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}
           DIGEST: ${{ steps.image.outputs.digest }}
           VERSION: ${{ needs.changes.outputs.image_tag }}
           REVISION: ${{ steps.meta.outputs.revision }}
@@ -528,7 +530,7 @@ jobs:
       - name: Record image receipt
         env:
           SERVICE: ${{ matrix.service }}
-          IMAGE: ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}
+          IMAGE: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}
           TAG: ${{ needs.changes.outputs.image_tag }}
           DIGEST: ${{ steps.image.outputs.digest }}
           REVISION: ${{ steps.meta.outputs.revision }}
@@ -560,7 +562,7 @@ jobs:
           {
             echo "## Built tale-${{ matrix.service }}"
             echo ""
-            echo "Pushed: \`${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}\`"
+            echo "Pushed: \`${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}\`"
             echo "Digest: \`${{ steps.image.outputs.digest }}\`"
             echo "Source: \`${{ steps.meta.outputs.revision }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -571,7 +573,7 @@ jobs:
           {
             echo "## ❌ Build failed for tale-${{ matrix.service }}"
             echo ""
-            echo "Attempted tag: \`${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}\`"
+            echo "Attempted tag: \`${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
@@ -646,7 +648,7 @@ jobs:
       - name: Pull images from GHCR
         env:
           PULL_HELPER: ${{ needs.changes.outputs.candidate_sha != '' && '.ci-workflow/.github/scripts/pull-ci-images.sh' || '.github/scripts/pull-ci-images.sh' }}
-          REGISTRY_PATH: ${{ env.REGISTRY }}/${{ github.repository }}
+          REGISTRY_PATH: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}
           SOURCE_SHA: ${{ needs.changes.outputs.source_sha }}
           RECEIPTS: ${{ runner.temp }}/image-receipts
         run: &pull-ci-images |
@@ -1125,7 +1127,7 @@ jobs:
       - name: Pull images from GHCR
         env:
           PULL_HELPER: ${{ needs.changes.outputs.candidate_sha != '' && '.ci-workflow/.github/scripts/pull-ci-images.sh' || '.github/scripts/pull-ci-images.sh' }}
-          REGISTRY_PATH: ${{ env.REGISTRY }}/${{ github.repository }}
+          REGISTRY_PATH: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}
           SOURCE_SHA: ${{ needs.changes.outputs.source_sha }}
           RECEIPTS: ${{ runner.temp }}/image-receipts
         run: *pull-ci-images
@@ -1285,13 +1287,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull image
-        run: docker pull ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
+        run: docker pull ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
 
       - name: Run Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: 'v0.70.0'
-          image-ref: ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
+          image-ref: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
           format: 'json'
           output: '${{ matrix.service }}-trivy.json'
           list-all-pkgs: 'true'
@@ -1331,7 +1333,7 @@ jobs:
           skip-setup-trivy: 'true'
           cache: 'false'
           scan-type: 'image'
-          image-ref: ${{ env.REGISTRY }}/${{ github.repository }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
+          image-ref: ${{ env.REGISTRY }}/${{ needs.changes.outputs.repo_lower }}/tale-${{ matrix.service }}:${{ needs.changes.outputs.image_tag }}
           format: 'cyclonedx'
           output: '${{ matrix.service }}-sbom.cdx.json'
           timeout: '15m'
