@@ -312,4 +312,34 @@ describe('ContactRecipientPicker', () => {
     await openAndType(user, 'jane@example.com');
     await checkAccessibility(container);
   });
+
+  it('does not loop or duplicate options when multiple contacts share the same email', async () => {
+    state.rows = [
+      { _id: 'c-1', name: 'Alice First', email: 'shared@example.com' },
+      { _id: 'c-2', name: 'Alice Second', email: 'SHARED@example.com' },
+      { _id: 'c-3', name: 'Bob Other', email: 'bob@example.com' },
+    ];
+    state.selected = {
+      _id: 'c-2',
+      name: 'Alice Second',
+      email: 'SHARED@example.com',
+    };
+
+    const { user, onEmailsChange } = renderPicker({
+      emails: ['SHARED@example.com'],
+      primaryContactId: 'c-2',
+    });
+
+    await openAndType(user, '');
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(2);
+    expect(screen.getByRole('option', { name: /Alice First/ })).toBeVisible();
+    expect(screen.getByRole('option', { name: /Bob Other/ })).toBeVisible();
+
+    await user.click(screen.getByRole('option', { name: /Bob Other/ }));
+    expect(onEmailsChange).toHaveBeenCalledWith([
+      'SHARED@example.com',
+      'bob@example.com',
+    ]);
+  });
 });

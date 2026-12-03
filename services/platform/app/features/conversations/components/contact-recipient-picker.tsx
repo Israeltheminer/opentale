@@ -118,33 +118,36 @@ export function ContactRecipientPicker({
   const selected = useContact(primaryContactId || undefined);
 
   useEffect(() => {
-    const updates: Record<string, CachedContactInfo> = {};
-    let hasNew = false;
+    setContactCache((prev) => {
+      const seen = new Set<string>();
+      const updates: Record<string, CachedContactInfo> = {};
+      let hasNew = false;
 
-    const record = (c: Contact) => {
-      if (!canEmailContact(c) || !c.email) return;
-      const email = c.email.trim();
-      const key = email.toLowerCase();
-      const nextLabel = c.name?.trim() || email;
-      const existing = contactCache[key];
-      if (
-        !existing ||
-        existing.id !== c._id ||
-        existing.label !== nextLabel ||
-        existing.email !== email
-      ) {
-        updates[key] = { id: c._id, label: nextLabel, email };
-        hasNew = true;
-      }
-    };
+      const record = (c: Contact) => {
+        if (!canEmailContact(c) || !c.email) return;
+        const email = c.email.trim();
+        const key = email.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        const nextLabel = c.name?.trim() || email;
+        const existing = prev[key];
+        if (
+          !existing ||
+          existing.id !== c._id ||
+          existing.label !== nextLabel ||
+          existing.email !== email
+        ) {
+          updates[key] = { id: c._id, label: nextLabel, email };
+          hasNew = true;
+        }
+      };
 
-    for (const c of contacts) record(c);
-    if (selected) record(selected);
+      if (selected) record(selected);
+      for (const c of contacts) record(c);
 
-    if (hasNew) {
-      setContactCache((prev) => ({ ...prev, ...updates }));
-    }
-  }, [contacts, selected, contactCache]);
+      return hasNew ? { ...prev, ...updates } : prev;
+    });
+  }, [contacts, selected]);
 
   const primaryEmail =
     selected && canEmailContact(selected) ? selected.email?.trim() : undefined;

@@ -6,6 +6,8 @@ import type { ContactDoc } from '@/app/lib/backend/contract/docs';
 
 export type Contact = ContactDoc;
 
+const EMPTY_CONTACTS: ContactDoc[] = [];
+
 export function useApproxContactCount(organizationId: string) {
   return useBackendQuery('contacts/queries:approxCountContacts', {
     organizationId,
@@ -26,7 +28,7 @@ export function useContacts(organizationId: string, search?: string) {
   });
 
   return {
-    contacts: data ?? [],
+    contacts: data ?? EMPTY_CONTACTS,
     isLoading,
   };
 }
