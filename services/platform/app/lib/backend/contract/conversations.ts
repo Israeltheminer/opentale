@@ -81,7 +81,10 @@ export interface ConversationsContract {
       content: string;
       connectorName: string;
       credentialId?: string;
-      contactId: string;
+      contactId?: string;
+      to?: string[];
+      cc?: string[];
+      bcc?: string[];
       subject: string;
     };
     returns: { conversationId: string; messageId: string };
@@ -136,6 +139,9 @@ export interface ConversationsContract {
       organizationId: string;
       content: string;
       conversationId: string;
+      to?: string[];
+      cc?: string[];
+      bcc?: string[];
     };
     returns: string;
   };
@@ -155,6 +161,9 @@ export interface ConversationsContract {
         size: number;
         contentType: string;
       }>;
+      to?: string[];
+      cc?: string[];
+      bcc?: string[];
     };
   };
   'conversations/queries:approxCountConversationsByStatus': {
@@ -253,6 +262,9 @@ export interface ConversationsContract {
         timestamp: string;
         sender: string;
         isCustomer: boolean;
+        to?: string[];
+        cc?: string[];
+        bcc?: string[];
       }>;
       id: string;
       organizationId: string;
@@ -358,6 +370,9 @@ export interface ConversationsContract {
         timestamp: string;
         sender: string;
         isCustomer: boolean;
+        to?: string[];
+        cc?: string[];
+        bcc?: string[];
       }>;
       id: string;
       organizationId: string;
@@ -479,6 +494,9 @@ export interface ConversationsContract {
           timestamp: string;
           sender: string;
           isCustomer: boolean;
+          to?: string[];
+          cc?: string[];
+          bcc?: string[];
         }>;
         id: string;
         organizationId: string;

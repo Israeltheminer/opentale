@@ -1409,6 +1409,7 @@ export function createTaskList(deps: TaskDeps): BackendTaskList {
           credentialId: z.string().min(1).optional(),
           to: z.array(z.string()).min(1),
           cc: z.array(z.string()).optional(),
+          bcc: z.array(z.string()).optional(),
           subject: z.string(),
           body: z.string(),
           contentType: z.string().optional(),

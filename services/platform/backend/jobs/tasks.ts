@@ -282,6 +282,7 @@ export interface TaskPayloads {
     credentialId?: string;
     to: string[];
     cc?: string[];
+    bcc?: string[];
     subject: string;
     body: string;
     contentType?: string;

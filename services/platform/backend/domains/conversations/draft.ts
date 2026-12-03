@@ -167,6 +167,7 @@ export interface SentDraftReceipt {
   sentHtml?: string;
   sentText?: string;
   sentCc?: string[] | string;
+  sentBcc?: string[] | string;
   deliveryMessageId?: string;
 }
 

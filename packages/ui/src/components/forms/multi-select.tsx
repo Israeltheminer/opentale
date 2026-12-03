@@ -9,6 +9,7 @@ import { SkeletonBox } from '@tale/ui/skeleton';
 import { Text } from '@tale/ui/text';
 import { ChevronDown, Search, X } from 'lucide-react';
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -34,6 +35,16 @@ export interface MultiSelectOption {
   labelBadge?: ReactNode;
   description?: string;
   disabled?: boolean;
+  /** Opaque visual group key; differing adjacent groups get a divider. */
+  group?: string;
+  /**
+   * Survives the client search filter, so the row stays visible whatever the
+   * query (e.g. an inline action row). Pinned rows do not count towards the
+   * empty state, so `emptyText` still reports when nothing matched.
+   */
+  alwaysVisible?: boolean;
+  /** Omit the checkbox column for inline action rows. */
+  hideCheckbox?: boolean;
 }
 
 export interface MultiSelectProps {
@@ -50,6 +61,8 @@ export interface MultiSelectProps {
   trigger?: ReactNode;
   /** Label rendered above the default trigger. Ignored when `trigger` is provided. */
   label?: ReactNode;
+  /** Optional trailing controls rendered inline opposite `label`. */
+  labelAction?: ReactNode;
   /**
    * Content shown on the default trigger when nothing is selected. A plain
    * string renders as muted placeholder text; pass a node (e.g. a chip) to
@@ -113,6 +126,15 @@ export interface MultiSelectProps {
   'aria-describedby'?: string;
   /** Custom filter function; defaults to case-insensitive match on label + description. */
   filterFn?: (option: MultiSelectOption, query: string) => boolean;
+  /** Notified whenever the search input changes (and reset to `''` on close). */
+  onSearchChange?: (query: string) => void;
+  /** Clear the search query after an option is toggled. */
+  clearSearchOnToggle?: boolean;
+  /**
+   * Resolves a selected value into a matched chip when the current `options`
+   * list omits it (e.g. during a server-side search).
+   */
+  resolveSelectedOption?: (value: string) => MultiSelectOption | undefined;
   /**
    * Builds the accessible label for a selected chip's remove button, e.g.
    * `(option) => t('removeX', { name: option.label })`. Falls back to the
@@ -184,6 +206,7 @@ function MultiSelectBase({
   options,
   trigger,
   label,
+  labelAction,
   placeholder,
   error,
   description,
@@ -206,6 +229,9 @@ function MultiSelectBase({
   'aria-labelledby': ariaLabelledBy,
   'aria-describedby': ariaDescribedBy,
   filterFn,
+  onSearchChange,
+  clearSearchOnToggle = false,
+  resolveSelectedOption,
   removeChipLabel,
   unmatchedOption,
   optionAction,
@@ -236,13 +262,14 @@ function MultiSelectBase({
   const selectedOptions = useMemo(
     () =>
       value.flatMap((v) => {
-        const option = options.find((o) => o.value === v);
+        const option =
+          options.find((o) => o.value === v) ?? resolveSelectedOption?.(v);
         if (option !== undefined) return [{ option, unmatched: false }];
         return unmatchedOption === undefined
           ? []
           : [{ option: { ...unmatchedOption(v), value: v }, unmatched: true }];
       }),
-    [value, options, unmatchedOption],
+    [value, options, resolveSelectedOption, unmatchedOption],
   );
 
   const isControlled = controlledOpen !== undefined;
@@ -264,10 +291,23 @@ function MultiSelectBase({
 
   const filter = filterFn ?? defaultFilterFn;
 
+  const updateSearch = useCallback(
+    (next: string) => {
+      setSearch(next);
+      onSearchChange?.(next);
+    },
+    [onSearchChange],
+  );
+
   const filteredOptions = useMemo(() => {
     if (!search) return options;
-    return options.filter((o) => filter(o, search));
+    return options.filter((o) => o.alwaysVisible === true || filter(o, search));
   }, [options, search, filter]);
+
+  const hasMatchedOptions = useMemo(
+    () => filteredOptions.some((o) => o.alwaysVisible !== true),
+    [filteredOptions],
+  );
 
   useEffect(() => {
     setHighlightedIndex(0);
@@ -288,9 +328,9 @@ function MultiSelectBase({
       if (disabled && nextOpen) return;
       setIsOpen(nextOpen);
       if (nextOpen) setHighlightedIndex(0);
-      if (!nextOpen) setSearch('');
+      if (!nextOpen) updateSearch('');
     },
-    [disabled, setIsOpen],
+    [disabled, setIsOpen, updateSearch],
   );
 
   // Toggle keeps the popover open — multi-select picks several values per visit.
@@ -302,8 +342,18 @@ function MultiSelectBase({
       } else {
         onValueChange([...value, optionValue]);
       }
+      if (clearSearchOnToggle) {
+        updateSearch('');
+      }
     },
-    [disabled, value, valueSet, onValueChange],
+    [
+      disabled,
+      value,
+      valueSet,
+      onValueChange,
+      clearSearchOnToggle,
+      updateSearch,
+    ],
   );
 
   const handleListKeyDown = useCallback(
@@ -511,7 +561,7 @@ function MultiSelectBase({
                   type="text"
                   role="combobox"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => updateSearch(e.target.value)}
                   onKeyDown={handleListKeyDown}
                   placeholder={searchPlaceholder}
                   className="placeholder:text-muted-foreground flex-1 bg-transparent text-base outline-none md:text-sm"
@@ -546,21 +596,36 @@ function MultiSelectBase({
               }
               className="max-h-[18rem] overflow-y-auto p-1 outline-none"
             >
-              {filteredOptions.map((option, index) => (
-                <MultiSelectOptionItem
-                  key={option.value}
-                  option={option}
-                  index={index}
-                  id={optionId(index)}
-                  isSelected={valueSet.has(option.value)}
-                  isHighlighted={highlightedIndex === index}
-                  onToggle={handleToggle}
-                  onMouseEnter={setHighlightedIndex}
-                  action={optionAction?.(option)}
-                />
-              ))}
+              {filteredOptions.map((option, index) => {
+                const prevGroup =
+                  index > 0 ? filteredOptions[index - 1]?.group : undefined;
+                const showDivider =
+                  index > 0 &&
+                  option.group !== undefined &&
+                  option.group !== prevGroup;
+                return (
+                  <Fragment key={option.value}>
+                    {showDivider && (
+                      <div
+                        role="separator"
+                        className="border-border my-1 border-t"
+                      />
+                    )}
+                    <MultiSelectOptionItem
+                      option={option}
+                      index={index}
+                      id={optionId(index)}
+                      isSelected={valueSet.has(option.value)}
+                      isHighlighted={highlightedIndex === index}
+                      onToggle={handleToggle}
+                      onMouseEnter={setHighlightedIndex}
+                      action={optionAction?.(option)}
+                    />
+                  </Fragment>
+                );
+              })}
 
-              {filteredOptions.length === 0 && emptyText && (
+              {!hasMatchedOptions && emptyText && (
                 <Text
                   as="div"
                   variant="muted"
@@ -589,7 +654,19 @@ function MultiSelectBase({
     <FieldShell
       {...(label
         ? {
-            label: (
+            label: labelAction ? (
+              <div className="flex items-center justify-between gap-2">
+                <Label
+                  id={labelId}
+                  htmlFor={triggerId}
+                  required={required}
+                  error={error}
+                >
+                  {label}
+                </Label>
+                {labelAction}
+              </div>
+            ) : (
               <Label
                 id={labelId}
                 htmlFor={triggerId}
@@ -659,12 +736,14 @@ function MultiSelectOptionItem({
         option.disabled && 'pointer-events-none opacity-50',
       )}
     >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none flex h-5 shrink-0 items-center"
-      >
-        <Checkbox checked={isSelected} tabIndex={-1} aria-hidden="true" />
-      </span>
+      {!option.hideCheckbox && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none flex h-5 shrink-0 items-center"
+        >
+          <Checkbox checked={isSelected} tabIndex={-1} aria-hidden="true" />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Text as="span" variant="label">

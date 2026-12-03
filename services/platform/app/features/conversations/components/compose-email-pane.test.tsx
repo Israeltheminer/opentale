@@ -26,7 +26,7 @@ const emailConnectorsMock = vi.hoisted(() => ({
 }));
 
 // The draft fields, as `usePersistedState` would hold them across mounts.
-const persisted = vi.hoisted(() => new Map<string, string>());
+const persisted = vi.hoisted(() => new Map<string, unknown>());
 const composeMock = vi.hoisted(() =>
   vi.fn(async (_args: Record<string, unknown>) => ({
     conversationId: 'c-new',
@@ -87,10 +87,12 @@ vi.mock('@/app/hooks/use-session-user', () => ({
 vi.mock('@/app/hooks/use-persisted-state', async () => {
   const { useCallback, useState } = await import('react');
   return {
-    usePersistedState: (key: string, initial: string) => {
-      const [value, setValue] = useState(() => persisted.get(key) ?? initial);
+    usePersistedState: <T,>(key: string, initial: T) => {
+      const [value, setValue] = useState<T>(() =>
+        persisted.has(key) ? (persisted.get(key) as T) : initial,
+      );
       const set = useCallback(
-        (next: string) => {
+        (next: T) => {
           persisted.set(key, next);
           setValue(next);
         },
@@ -106,8 +108,48 @@ vi.mock('@/app/hooks/use-persisted-state', async () => {
 });
 
 vi.mock('./contact-recipient-picker', () => ({
-  ContactRecipientPicker: ({ disabled }: { disabled?: boolean }) => (
-    <div data-testid="recipient-picker" data-disabled={disabled || undefined} />
+  ContactRecipientPicker: ({
+    disabled,
+    label,
+    labelAction,
+    emails,
+    onEmailsChange,
+  }: {
+    disabled?: boolean;
+    label?: string;
+    labelAction?: React.ReactNode;
+    emails?: string[];
+    onEmailsChange?: (next: string[]) => void;
+  }) => (
+    <div
+      data-testid={
+        label === 'CC'
+          ? 'cc-recipient-picker'
+          : label === 'BCC'
+            ? 'bcc-recipient-picker'
+            : 'recipient-picker'
+      }
+      data-disabled={disabled || undefined}
+      data-emails={JSON.stringify(emails ?? [])}
+    >
+      {labelAction}
+      {onEmailsChange && (
+        <button
+          type="button"
+          onClick={() =>
+            onEmailsChange(
+              label === 'CC'
+                ? ['cc@example.com']
+                : label === 'BCC'
+                  ? ['bcc@example.com']
+                  : ['alice@example.com', 'bob@example.com'],
+            )
+          }
+        >
+          Seed {label ?? 'To'}
+        </button>
+      )}
+    </div>
   ),
 }));
 
@@ -689,5 +731,44 @@ describe('ComposeEmailPane — a send in flight', () => {
     expect(persisted.has(`${DRAFT}-subject`)).toBe(false);
     expect(persisted.has(`${DRAFT}-contact`)).toBe(false);
     expect(persisted.get(`${DRAFT}-mailbox`) ?? '').toBe('');
+  });
+
+  it('toggles CC and BCC pickers, sends multi-To + CC + BCC without requiring contactId, and clears them on send', async () => {
+    persisted.delete(`${DRAFT}-contact`);
+    const onSent = vi.fn();
+    const view = renderCompose(onSent);
+
+    expect(screen.queryByTestId('cc-recipient-picker')).toBeNull();
+    expect(screen.queryByTestId('bcc-recipient-picker')).toBeNull();
+
+    await view.user.click(
+      screen.getByRole('button', { name: 'Add CC recipients' }),
+    );
+    await view.user.click(
+      screen.getByRole('button', { name: 'Add BCC recipients' }),
+    );
+
+    expect(screen.getByTestId('cc-recipient-picker')).toBeInTheDocument();
+    expect(screen.getByTestId('bcc-recipient-picker')).toBeInTheDocument();
+
+    await view.user.click(screen.getByRole('button', { name: 'Seed To' }));
+    await view.user.click(screen.getByRole('button', { name: 'Seed CC' }));
+    await view.user.click(screen.getByRole('button', { name: 'Seed BCC' }));
+
+    await checkAccessibility(view.container);
+
+    const payload = await pressSend(view);
+    expect(payload).toMatchObject({
+      to: ['alice@example.com', 'bob@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+      subject: 'Quote 7',
+    });
+    expect(payload).not.toHaveProperty('contactId');
+
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalledWith('c-new'));
+    expect(persisted.has(`${DRAFT}-to`)).toBe(false);
+    expect(persisted.has(`${DRAFT}-cc`)).toBe(false);
+    expect(persisted.has(`${DRAFT}-bcc`)).toBe(false);
   });
 });

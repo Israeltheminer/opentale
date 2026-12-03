@@ -488,7 +488,11 @@ describe('undoSendMessage — after the claim [CONV-R9]', () => {
     });
     await expect(
       undoSendMessage(sql, { organizationId: 'o1', messageId: 'm1', actor }),
-    ).resolves.toEqual({ sourceMarkdown: null, attachments: [] });
+    ).resolves.toEqual({
+      sourceMarkdown: null,
+      attachments: [],
+      to: ['carla@ext.test'],
+    });
     const deletes = statements.filter((s) => s.text.startsWith('DELETE'));
     expect(deletes).toHaveLength(1);
     expect(deletes[0]?.text).toContain("delivery_state = 'queued'");
@@ -529,6 +533,7 @@ describe('undoSendMessage — after the claim [CONV-R9]', () => {
     ).resolves.toEqual({
       sourceMarkdown: 'The invoice is attached.',
       attachments: [HANDED_BACK],
+      to: ['carla@ext.test'],
     });
   });
 
@@ -541,7 +546,11 @@ describe('undoSendMessage — after the claim [CONV-R9]', () => {
     const { sql } = fakeSql({ [LOAD]: [row], [UNDO_DELETE]: [{ id: 'm1' }] });
     await expect(
       undoSendMessage(sql, { organizationId: 'o1', messageId: 'm1', actor }),
-    ).resolves.toEqual({ sourceMarkdown: null, attachments: [HANDED_BACK] });
+    ).resolves.toEqual({
+      sourceMarkdown: null,
+      attachments: [HANDED_BACK],
+      to: ['carla@ext.test'],
+    });
   });
 
   it('hands back the files of an API-source reply in the same shape', async () => {
@@ -1314,5 +1323,252 @@ describe('the send lane rewrites the summary from a locked read', () => {
     const read = lockedReadBeforeUpdate(statements);
     expect(read.text).toMatch(/ FOR UPDATE$/);
     expect(read.begin).not.toBeNull();
+  });
+});
+
+describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const actor = { userId: 'u1', role: 'admin' };
+  const CONVERSATION: ConversationRow = {
+    id: 'c-new',
+    organizationId: 'o1',
+    contactId: 'ct1',
+    assigneeUserId: 'u1',
+    assigneeTeamId: null,
+    externalMessageId: null,
+    subject: 'Quote 7',
+    status: 'open',
+    priority: null,
+    type: null,
+    channel: 'email',
+    direction: 'outbound',
+    connectorName: 'imap-smtp',
+    lastMessageAt: null,
+    metadata: null,
+    lifecycleStatus: null,
+    statusChangedAt: null,
+    createdAt: 1_000,
+  };
+
+  it('composeEmailConversation sends multi-To, CC, and BCC while keeping contact.email first', async () => {
+    const { sql, statements } = fakeSql({
+      'email FROM app.contacts': [
+        { organizationId: 'o1', email: 'carla@ext.test' },
+      ],
+      'INSERT INTO app.conversations': [{ id: 'c-new' }],
+      'FROM app.conversations WHERE id = ?': [CONVERSATION],
+      'INSERT INTO app.conversation_messages': [{ id: 'm-new' }],
+    });
+
+    await composeEmailConversation(sql, {
+      organizationId: 'o1',
+      contactId: 'ct1',
+      to: ['CARLA@ext.test', 'bob@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test', 'CC2@ext.test'],
+      connectorName: 'imap-smtp',
+      subject: 'Quote 7',
+      content: '<p>Seven units.</p>',
+      from: 'sales@acme.test',
+      actor,
+    });
+
+    const convInsert = statements.find((s) =>
+      s.text.startsWith('INSERT INTO app.conversations'),
+    );
+    // conversation.metadata.to keeps the chosen From, never the external recipients
+    expect(convInsert?.values).toContainEqual({
+      to: [{ address: 'sales@acme.test' }],
+    });
+    const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
+    expect(payload).toMatchObject({
+      to: ['carla@ext.test', 'bob@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test', 'CC2@ext.test'],
+    });
+  });
+
+  it('composeEmailConversation supports raw to recipients without contactId and resolves matching contact if present', async () => {
+    const { sql, statements } = fakeSql({
+      'SELECT id FROM app.contacts': [{ id: 'ct-matched' }],
+      'INSERT INTO app.conversations': [{ id: 'c-new' }],
+      'FROM app.conversations WHERE id = ?': [CONVERSATION],
+      'INSERT INTO app.conversation_messages': [{ id: 'm-new' }],
+    });
+
+    await composeEmailConversation(sql, {
+      organizationId: 'o1',
+      to: ['alice@ext.test', 'bob@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test'],
+      connectorName: 'imap-smtp',
+      subject: 'Direct',
+      content: '<p>Hello.</p>',
+      actor,
+    });
+
+    const convInsert = statements.find((s) =>
+      s.text.startsWith('INSERT INTO app.conversations'),
+    );
+    expect(convInsert?.values[1]).toBe('ct-matched');
+    const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
+    expect(payload).toMatchObject({
+      to: ['alice@ext.test', 'bob@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test'],
+    });
+  });
+
+  it('composeEmailConversation leaves contactId null when no org contact matches raw to', async () => {
+    const { sql, statements } = fakeSql({
+      'SELECT id FROM app.contacts': [],
+      'INSERT INTO app.conversations': [{ id: 'c-new' }],
+      'FROM app.conversations WHERE id = ?': [
+        { ...CONVERSATION, contactId: null },
+      ],
+      'INSERT INTO app.conversation_messages': [{ id: 'm-new' }],
+    });
+
+    await composeEmailConversation(sql, {
+      organizationId: 'o1',
+      to: ['new@ext.test'],
+      connectorName: 'imap-smtp',
+      subject: 'Direct',
+      content: '<p>Hello.</p>',
+      actor,
+    });
+
+    const convInsert = statements.find((s) =>
+      s.text.startsWith('INSERT INTO app.conversations'),
+    );
+    expect(convInsert?.values[1]).toBeNull();
+  });
+
+  it('replyToConversation forwards explicit to, cc, and bcc', async () => {
+    const { sql } = fakeSql({
+      'FROM app.conversations c': [
+        {
+          organizationId: 'o1',
+          connectorName: 'imap-smtp',
+          channel: 'email',
+          subject: 'Order 42',
+          contactEmail: 'carla@ext.test',
+        },
+      ],
+      'FROM app.conversations WHERE id': [
+        { id: 'c1', organizationId: 'o1', metadata: { unread_count: 0 } },
+      ],
+      'INSERT INTO app.conversation_messages': [{ id: 'm9' }],
+    });
+
+    await replyToConversation(sql, {
+      conversationId: 'c1',
+      organizationId: 'o1',
+      content: '<p>Reply</p>',
+      to: ['carla@ext.test', 'extra@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test'],
+      actor,
+    });
+
+    const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
+    expect(payload).toMatchObject({
+      to: ['carla@ext.test', 'extra@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test'],
+    });
+  });
+
+  it('undoSendMessage returns stored to, cc, and bcc recipients', async () => {
+    const { sql } = fakeSql({
+      'FROM app.conversation_messages WHERE id = ? LIMIT 1': [
+        {
+          ...QUEUED_ROW,
+          metadata: {
+            ...QUEUED_ROW.metadata,
+            sourceMarkdown: 'Draft body',
+            to: ['a@ext.test', 'b@ext.test'],
+            cc: ['c@ext.test'],
+            bcc: ['d@ext.test'],
+          },
+        },
+      ],
+      "AND delivery_state = 'queued'": [{ id: 'm1' }],
+      'AS "createdAt" FROM app.conversations': [
+        { metadata: { unread_count: 0 }, createdAt: 500 },
+      ],
+    });
+
+    const undone = await undoSendMessage(sql, {
+      organizationId: 'o1',
+      messageId: 'm1',
+      actor,
+    });
+
+    expect(undone).toMatchObject({
+      sourceMarkdown: 'Draft body',
+      to: ['a@ext.test', 'b@ext.test'],
+      cc: ['c@ext.test'],
+      bcc: ['d@ext.test'],
+    });
+  });
+
+  it('retrySendMessage preserves bcc alongside to and cc', async () => {
+    const { sql } = fakeSql({
+      'FROM app.conversation_messages WHERE id = ? LIMIT 1': [
+        {
+          ...QUEUED_ROW,
+          deliveryState: 'failed',
+          metadata: {
+            to: ['a@ext.test', 'b@ext.test'],
+            cc: ['c@ext.test'],
+            bcc: ['d@ext.test'],
+            connectorName: 'imap-smtp',
+            subject: 'Order 42',
+          },
+        },
+      ],
+      'SELECT metadata FROM app.conversations': [{ metadata: null }],
+    });
+
+    await retrySendMessage(sql, {
+      organizationId: 'o1',
+      messageId: 'm1',
+      actor,
+    });
+
+    const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
+    expect(payload).toMatchObject({
+      to: ['a@ext.test', 'b@ext.test'],
+      cc: ['c@ext.test'],
+      bcc: ['d@ext.test'],
+    });
+  });
+
+  it('runSendMessageJob passes bcc to buildSendInput', async () => {
+    runConnectorAction.mockResolvedValue({
+      status: 'ok',
+      output: { messageId: '<smtp-1@door.test>' },
+    });
+    const { sql } = fakeSql({
+      [CLAIM]: [QUEUED_ROW],
+      [SETTLE]: [{ id: 'm1' }],
+    });
+
+    await runSendMessageJob(sql, {
+      ...JOB_PAYLOAD,
+      to: ['a@ext.test', 'b@ext.test'],
+      cc: ['c@ext.test'],
+      bcc: ['d@ext.test'],
+    });
+
+    expect(runConnectorAction.mock.calls[0]?.[1]).toMatchObject({
+      input: {
+        to: 'a@ext.test, b@ext.test',
+        cc: 'c@ext.test',
+        bcc: 'd@ext.test',
+      },
+    });
   });
 });

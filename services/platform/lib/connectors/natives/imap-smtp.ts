@@ -234,6 +234,8 @@ export interface OutboundMail {
   readonly to: string;
   /** Carbon-copy recipients, already joined into one address-list line. */
   readonly cc?: string;
+  /** Blind carbon-copy recipients, already joined into one address-list line. */
+  readonly bcc?: string;
   readonly subject: string;
   readonly text?: string;
   readonly html?: string;
@@ -578,6 +580,8 @@ const sendInput = z.object({
   to: z.string().min(1),
   /** Carbon-copy recipients as one address-list line (`a@x, b@y`). */
   cc: z.string().optional(),
+  /** Blind carbon-copy recipients as one address-list line (`a@x, b@y`). */
+  bcc: z.string().optional(),
   /** The address to send as. Honoured only when it is the mailbox's own
    * address or a same-domain alias on a verified (non-public) domain —
    * `resolveReplyFrom`; anything else falls back to the configured From, so a
@@ -717,6 +721,10 @@ export function imapSmtpNatives(
     if (cc !== undefined && cc !== '') {
       assertSingleLine(cc, 'cc', 'send');
     }
+    const bcc = parsed.bcc?.trim();
+    if (bcc !== undefined && bcc !== '') {
+      assertSingleLine(bcc, 'bcc', 'send');
+    }
     for (const reference of parsed.references ?? []) {
       assertSingleLine(reference, 'references', 'send');
     }
@@ -773,6 +781,7 @@ export function imapSmtpNatives(
       from,
       to,
       ...(cc !== undefined && cc !== '' && { cc }),
+      ...(bcc !== undefined && bcc !== '' && { bcc }),
       subject: parsed.subject,
       ...(text !== undefined && { text }),
       ...(parsed.html !== undefined && { html: parsed.html }),
@@ -1236,6 +1245,7 @@ export function nodeMailTransport(): MailTransport {
             from: message.from,
             to: message.to,
             ...(message.cc !== undefined && { cc: message.cc }),
+            ...(message.bcc !== undefined && { bcc: message.bcc }),
             subject: message.subject,
             ...(message.text !== undefined && { text: message.text }),
             ...(message.html !== undefined && { html: message.html }),

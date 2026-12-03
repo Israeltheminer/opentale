@@ -397,3 +397,40 @@ describe('Message — attachment list vs inline images', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Message — multi-recipient To, CC, and BCC header strip', () => {
+  it('omits the recipient strip for a plain 1:1 message', () => {
+    render(
+      <Message
+        message={makeMessage({
+          to: ['alice@example.com'],
+        })}
+      />,
+    );
+
+    expect(screen.queryByText('message.toLabel')).not.toBeInTheDocument();
+    expect(screen.queryByText('message.ccLabel')).not.toBeInTheDocument();
+    expect(screen.queryByText('message.bccLabel')).not.toBeInTheDocument();
+  });
+
+  it('renders To, CC, and BCC lines when multiple To or CC/BCC recipients exist', () => {
+    render(
+      <Message
+        message={makeMessage({
+          to: ['alice@example.com', 'bob@example.com'],
+          cc: ['carol@example.com'],
+          bcc: ['audit@example.com'],
+        })}
+      />,
+    );
+
+    expect(screen.getByText('message.toLabel')).toBeInTheDocument();
+    expect(
+      screen.getByText(/alice@example\.com, bob@example\.com/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('message.ccLabel')).toBeInTheDocument();
+    expect(screen.getByText(/carol@example\.com/)).toBeInTheDocument();
+    expect(screen.getByText('message.bccLabel')).toBeInTheDocument();
+    expect(screen.getByText(/audit@example\.com/)).toBeInTheDocument();
+  });
+});

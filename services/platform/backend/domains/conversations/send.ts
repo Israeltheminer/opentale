@@ -3,6 +3,11 @@ import type { Sql, TransactionSql } from 'postgres';
 import { ConnectorError } from '../../../lib/connectors/errors.ts';
 import { nextConversationLastMessageAt } from '../../../lib/shared/conversations/message-order.ts';
 import { hasBodyOrAttachments } from '../../../lib/shared/conversations/outbound-content.ts';
+import {
+  isValidRecipientEmail,
+  MAX_RECIPIENTS_PER_FIELD,
+  normalizeRecipientList,
+} from '../../../lib/shared/conversations/recipients.ts';
 import { inboundRecipientAddress } from '../../../lib/shared/conversations/reply-from.ts';
 import {
   hasReplyRecipient,
@@ -81,6 +86,31 @@ function asStringArray(value: unknown): string[] | undefined {
     return typeof item === 'string';
   });
   return strings.length > 0 ? strings : undefined;
+}
+
+function validateRecipientField(
+  field: 'to' | 'cc' | 'bcc',
+  addresses?: readonly string[],
+): string[] | undefined {
+  const normalized = normalizeRecipientList(addresses);
+  if (normalized.length === 0) return undefined;
+  if (normalized.length > MAX_RECIPIENTS_PER_FIELD) {
+    throw new ConversationError(
+      'invalid_recipient_email',
+      `Too many ${field.toUpperCase()} recipients (max ${MAX_RECIPIENTS_PER_FIELD})`,
+      400,
+    );
+  }
+  for (const addr of normalized) {
+    if (!isValidRecipientEmail(addr)) {
+      throw new ConversationError(
+        'invalid_recipient_email',
+        `Invalid ${field.toUpperCase()} recipient email address`,
+        400,
+      );
+    }
+  }
+  return normalized;
 }
 
 interface JobAttachment {
@@ -192,6 +222,7 @@ export interface SendMessageViaConnectorArgs {
   content: string;
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   html?: string;
   text?: string;
@@ -275,6 +306,10 @@ async function sendMessageViaConnectorInTx(
     conversationExternalMessageId: conversation.externalMessageId ?? undefined,
   });
 
+  const to = normalizeRecipientList(args.to);
+  const cc = args.cc?.length ? normalizeRecipientList(args.cc) : undefined;
+  const bcc = args.bcc?.length ? normalizeRecipientList(args.bcc) : undefined;
+
   const now = Date.now();
   const attachmentsMeta = args.attachments?.length
     ? args.attachments.map((att) => ({
@@ -289,13 +324,14 @@ async function sendMessageViaConnectorInTx(
   const messageMetadata: Record<string, unknown> = {
     sender: 'connector',
     isCustomer: false,
-    to: args.to,
+    to,
     subject: args.subject,
     connectorName: args.connectorName,
     scheduledSendAt: now + undoSendDelayMs(),
     sendContentType: args.html ? 'HTML' : 'Text',
     ...(args.sourceMarkdown ? { sourceMarkdown: args.sourceMarkdown } : {}),
-    ...(args.cc ? { cc: args.cc } : {}),
+    ...(cc?.length ? { cc } : {}),
+    ...(bcc?.length ? { bcc } : {}),
     ...(inReplyTo ? { inReplyTo } : {}),
     ...(references ? { references } : {}),
     ...(attachmentsMeta ? { attachments: attachmentsMeta } : {}),
@@ -330,8 +366,9 @@ async function sendMessageViaConnectorInTx(
       ...(args.credentialId !== undefined
         ? { credentialId: args.credentialId }
         : {}),
-      to: args.to,
-      ...(args.cc !== undefined ? { cc: args.cc } : {}),
+      to,
+      ...(cc?.length ? { cc } : {}),
+      ...(bcc?.length ? { bcc } : {}),
       subject: args.subject,
       body: args.html || args.text || args.content,
       contentType: args.html ? 'HTML' : 'Text',
@@ -386,11 +423,12 @@ async function sendMessageViaConnectorInTx(
     sentAt: now,
     receipt: {
       sentContent: args.content,
-      sentTo: args.to,
+      sentTo: to,
       sentSubject: args.subject,
       ...(args.html ? { sentHtml: args.html } : {}),
       ...(args.text ? { sentText: args.text } : {}),
-      ...(args.cc ? { sentCc: args.cc } : {}),
+      ...(cc?.length ? { sentCc: cc } : {}),
+      ...(bcc?.length ? { sentBcc: bcc } : {}),
     },
   });
 
@@ -407,7 +445,9 @@ async function sendMessageViaConnectorInTx(
     newState: {
       conversationId: args.conversationId,
       connectorName: args.connectorName,
-      to: args.to,
+      to,
+      ...(cc?.length ? { cc } : {}),
+      ...(bcc?.length ? { bcc } : {}),
       subject: args.subject,
     },
     status: 'success',
@@ -428,6 +468,9 @@ export async function replyToConversation(
     conversationId: string;
     organizationId: string;
     content: string;
+    to?: string[];
+    cc?: string[];
+    bcc?: string[];
     sourceMarkdown?: string;
     attachments?: SendAttachment[];
     actor: { userId: string; email?: string };
@@ -488,13 +531,23 @@ export async function replyToConversation(
     );
   }
   // The API lane returned above; this conversation is answered by email.
-  const contactEmail = row.contactEmail ?? '';
-  if (!hasReplyRecipient({ channel: row.channel, contactEmail })) {
-    throw new ConversationError(
-      'customer_email_not_found',
-      'Conversation has no contact email to reply to',
-      409,
-    );
+  const validatedTo = validateRecipientField('to', args.to);
+  const cc = validateRecipientField('cc', args.cc);
+  const bcc = validateRecipientField('bcc', args.bcc);
+
+  let to: string[];
+  if (validatedTo && validatedTo.length > 0) {
+    to = validatedTo;
+  } else {
+    const contactEmail = row.contactEmail ?? '';
+    if (!hasReplyRecipient({ channel: row.channel, contactEmail })) {
+      throw new ConversationError(
+        'customer_email_not_found',
+        'Conversation has no contact email to reply to',
+        409,
+      );
+    }
+    to = [contactEmail];
   }
   // Reply from the mailbox that received the thread. `connector_name` names
   // only the connector, and an organization may hold several credentials on
@@ -523,7 +576,9 @@ export async function replyToConversation(
     connectorName: row.connectorName,
     ...(credentialId !== undefined ? { credentialId } : {}),
     content: args.content,
-    to: [contactEmail],
+    to,
+    ...(cc ? { cc } : {}),
+    ...(bcc ? { bcc } : {}),
     subject,
     html,
     text,
@@ -665,7 +720,10 @@ export async function composeEmailConversation(
   sql: Sql,
   args: {
     organizationId: string;
-    contactId: string;
+    contactId?: string;
+    to?: string[];
+    cc?: string[];
+    bcc?: string[];
     assigneeUserId?: string;
     /** Team queue. Admin-only; validated in-org. Non-admin requests are dropped. */
     assigneeTeamId?: string;
@@ -695,31 +753,68 @@ export async function composeEmailConversation(
       'An email needs a message or an attachment',
     );
   }
-  const contacts = await sql<
-    { organizationId: string; email: string | null }[]
-  >`
-    SELECT org_id AS "organizationId", email FROM app.contacts
-    WHERE id = ${args.contactId} LIMIT 1
-  `;
-  const contact = contacts[0];
-  if (!contact) {
-    throw new ConversationError('CONTACT_NOT_FOUND', 'Contact not found', 404);
+  const validatedTo = validateRecipientField('to', args.to);
+  const cc = validateRecipientField('cc', args.cc);
+  const bcc = validateRecipientField('bcc', args.bcc);
+
+  let resolvedContactId: string | undefined;
+  let to: string[];
+
+  if (args.contactId) {
+    const contacts = await sql<
+      { organizationId: string; email: string | null }[]
+    >`
+      SELECT org_id AS "organizationId", email FROM app.contacts
+      WHERE id = ${args.contactId} LIMIT 1
+    `;
+    const contact = contacts[0];
+    if (!contact) {
+      throw new ConversationError(
+        'CONTACT_NOT_FOUND',
+        'Contact not found',
+        404,
+      );
+    }
+    if (contact.organizationId !== args.organizationId) {
+      throw new ConversationError(
+        'contact_org_mismatch',
+        'Contact does not belong to organization',
+        403,
+      );
+    }
+    if (!contact.email || contact.email === UNKNOWN_CONTACT_EMAIL) {
+      throw new ConversationError(
+        'contact_email_not_found',
+        'Contact has no email address to send to',
+        409,
+      );
+    }
+    resolvedContactId = args.contactId;
+    to = normalizeRecipientList([contact.email, ...(validatedTo ?? [])]);
+    if (to.length > MAX_RECIPIENTS_PER_FIELD) {
+      throw new ConversationError(
+        'invalid_recipient_email',
+        `Too many TO recipients (max ${MAX_RECIPIENTS_PER_FIELD})`,
+        400,
+      );
+    }
+  } else {
+    if (!validatedTo || validatedTo.length === 0) {
+      throw new ConversationError(
+        'compose_recipients_required',
+        'At least one recipient is required',
+        400,
+      );
+    }
+    to = validatedTo;
+    const matchedContacts = await sql<{ id: string }[]>`
+      SELECT id FROM app.contacts
+      WHERE org_id = ${args.organizationId}
+        AND lower(email) = lower(${validatedTo[0]})
+      LIMIT 1
+    `;
+    resolvedContactId = matchedContacts[0]?.id;
   }
-  if (contact.organizationId !== args.organizationId) {
-    throw new ConversationError(
-      'contact_org_mismatch',
-      'Contact does not belong to organization',
-      403,
-    );
-  }
-  if (!contact.email || contact.email === UNKNOWN_CONTACT_EMAIL) {
-    throw new ConversationError(
-      'contact_email_not_found',
-      'Contact has no email address to send to',
-      409,
-    );
-  }
-  const contactEmail = contact.email;
   // Refuse over-cap attachments BEFORE creating the conversation — the 0.4
   // compose is one atomic mutation, so a cap denial must leave nothing.
   validateConversationAttachmentCaps(args.attachments);
@@ -754,7 +849,9 @@ export async function composeEmailConversation(
   return sql.begin(async (tx) => {
     const conversationId = await createConversation(tx, {
       organizationId: args.organizationId,
-      contactId: args.contactId,
+      ...(resolvedContactId !== undefined
+        ? { contactId: resolvedContactId }
+        : {}),
       assigneeUserId,
       ...(assigneeTeamId !== undefined ? { assigneeTeamId } : {}),
       subject,
@@ -772,7 +869,9 @@ export async function composeEmailConversation(
         ? { credentialId: args.credentialId }
         : {}),
       content: args.content,
-      to: [contactEmail],
+      to,
+      ...(cc ? { cc } : {}),
+      ...(bcc ? { bcc } : {}),
       subject,
       html,
       text,
@@ -797,7 +896,13 @@ export async function undoSendMessage(
     messageId: string;
     actor: { userId: string; email?: string };
   },
-): Promise<{ sourceMarkdown: string | null; attachments: SendAttachment[] }> {
+): Promise<{
+  sourceMarkdown: string | null;
+  attachments: SendAttachment[];
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+}> {
   return sql.begin(async (tx) => {
     const message = await loadMessage(tx, args.messageId);
     if (!message || message.organizationId !== args.organizationId) {
@@ -875,6 +980,9 @@ export async function undoSendMessage(
       status: 'success',
     });
     const sourceMarkdown = metadata.sourceMarkdown;
+    const to = asStringArray(metadata.to);
+    const cc = asStringArray(metadata.cc);
+    const bcc = asStringArray(metadata.bcc);
     return {
       sourceMarkdown:
         typeof sourceMarkdown === 'string' ? sourceMarkdown : null,
@@ -886,6 +994,9 @@ export async function undoSendMessage(
           size: attachment.size,
         }),
       ),
+      ...(to ? { to } : {}),
+      ...(cc ? { cc } : {}),
+      ...(bcc ? { bcc } : {}),
     };
   });
 }
@@ -975,6 +1086,7 @@ export async function retrySendMessage(
       WHERE id = ${args.messageId}
     `;
     const cc = asStringArray(metadata.cc);
+    const bcc = asStringArray(metadata.bcc);
     const references = asStringArray(metadata.references);
     const attachments = attachmentsFromMetadata(metadata.attachments);
     await addJobInTx(tx, 'conversation.send_message', {
@@ -988,6 +1100,7 @@ export async function retrySendMessage(
         : {}),
       to,
       ...(cc ? { cc } : {}),
+      ...(bcc ? { bcc } : {}),
       subject,
       body: message.content,
       contentType:
@@ -1262,6 +1375,7 @@ export async function runSendMessageJob(
       connectorName: payload.connectorName,
       to: payload.to,
       ...(payload.cc !== undefined ? { cc: payload.cc } : {}),
+      ...(payload.bcc !== undefined ? { bcc: payload.bcc } : {}),
       subject: payload.subject,
       body: payload.body,
       ...(payload.contentType !== undefined

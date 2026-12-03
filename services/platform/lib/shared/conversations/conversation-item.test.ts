@@ -293,4 +293,36 @@ describe('stamps no Date can hold', () => {
     });
     expect(withContact.contact).toMatchObject({ created_at: epoch });
   });
+
+  it('projects to, cc, and bcc from both outbound string arrays and inbound envelope arrays', () => {
+    const { messages } = project({}, [
+      {
+        direction: 'outbound',
+        metadata: {
+          to: ['alice@example.com', 'bob@example.com'],
+          cc: ['cc@example.com'],
+          bcc: ['bcc@example.com'],
+        },
+      },
+      {
+        direction: 'inbound',
+        metadata: {
+          to: [{ name: 'Support', address: 'support@example.com' }],
+          cc: [{ address: 'team@example.com' }],
+          bcc: [{ address: 'audit@example.com' }],
+        },
+      },
+    ]);
+
+    expect(messages[0]).toMatchObject({
+      to: ['alice@example.com', 'bob@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+    });
+    expect(messages[1]).toMatchObject({
+      to: ['support@example.com'],
+      cc: ['team@example.com'],
+      bcc: ['audit@example.com'],
+    });
+  });
 });

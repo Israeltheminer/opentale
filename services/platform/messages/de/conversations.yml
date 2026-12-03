@@ -36,8 +36,20 @@ compose:
   title: Neue E-Mail
   description: Beginne eine neue E-Mail-Konversation mit einem Kontakt.
   to: An
-  toPlaceholder: Kontakt auswählen
-  searchContacts: Kontakte durchsuchen
+  toPlaceholder: Empfänger auswählen oder eingeben
+  cc: CC
+  bcc: BCC
+  ccPlaceholder: CC-Empfänger hinzufügen
+  bccPlaceholder: BCC-Empfänger hinzufügen
+  showCc: CC-Empfänger hinzufügen
+  showBcc: BCC-Empfänger hinzufügen
+  searchRecipients: Kontakte suchen oder E-Mail eingeben
+  useEmail: '„{email}“ verwenden'
+  removeRecipient: '{recipient} entfernen'
+  replyRecipients: Empfänger
+  editRecipients: Bearbeiten
+  doneEditingRecipients: Fertig
+  replyAll: Allen antworten
   contactsLoading: Kontakte werden geladen…
   noContacts: Noch keine Kontakte mit E-Mail-Adresse
   noContactsFound: Kein Kontakt passt zu „{query}“
@@ -201,6 +213,9 @@ message:
   notDelivered: Nicht zugestellt
   retrySend: Erneut senden
   discard: Löschen
+  toLabel: 'An:'
+  ccLabel: 'CC:'
+  bccLabel: 'BCC:'
 list:
   empty: Keine Konversationen in diesem Tab
   loadFailed: Konversationen konnten nicht geladen werden

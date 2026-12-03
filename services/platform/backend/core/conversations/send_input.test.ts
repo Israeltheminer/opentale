@@ -49,11 +49,12 @@ describe('buildSendInput — the From lane', () => {
 });
 
 describe('buildSendInput — imap-smtp fidelity', () => {
-  it('carries cc, references, and attachments on an imap-smtp reply', () => {
+  it('carries multiple to, cc, bcc, references, and attachments on an imap-smtp reply', () => {
     const input = buildSendInput({
       connectorName: 'imap-smtp',
-      to: ['person@example.com'],
+      to: ['person@example.com', 'second@example.com'],
       cc: ['watcher@example.com', 'boss@example.com'],
+      bcc: ['audit@example.com', 'legal@example.com'],
       subject: 'Re: Order 42',
       body: '<p>On its way.</p>',
       contentType: 'HTML',
@@ -63,8 +64,9 @@ describe('buildSendInput — imap-smtp fidelity', () => {
     });
 
     expect(input).toMatchObject({
-      to: 'person@example.com',
+      to: 'person@example.com, second@example.com',
       cc: 'watcher@example.com, boss@example.com',
+      bcc: 'audit@example.com, legal@example.com',
       subject: 'Re: Order 42',
       html: '<p>On its way.</p>',
       inReplyTo: '<parent@example.com>',
@@ -99,18 +101,21 @@ describe('buildSendInput — imap-smtp fidelity', () => {
     });
   });
 
-  it('still carries attachments and cc for the API-mail connectors', () => {
+  it('still carries attachments, cc, and bcc for the API-mail connectors', () => {
     const gmail = buildSendInput({
       connectorName: 'gmail',
-      to: ['person@example.com'],
+      to: ['person@example.com', 'second@example.com'],
       cc: ['boss@example.com'],
+      bcc: ['audit@example.com', 'legal@example.com'],
       subject: 'Hi',
       body: '<p>Hi.</p>',
       references: ['<root@example.com>'],
       attachments: [ATTACHMENT],
     });
     expect(gmail).toMatchObject({
+      to: 'person@example.com, second@example.com',
       cc: 'boss@example.com',
+      bcc: 'audit@example.com, legal@example.com',
       references: '<root@example.com>',
     });
     // The yaml-js bodies fetch the presigned URL through the mediated
@@ -123,5 +128,20 @@ describe('buildSendInput — imap-smtp fidelity', () => {
         url: 'https://blob.example.test/invoice.pdf?sig=abc',
       },
     ]);
+
+    const outlook = buildSendInput({
+      connectorName: 'outlook',
+      to: ['person@example.com', 'second@example.com'],
+      cc: ['boss@example.com'],
+      bcc: ['audit@example.com'],
+      subject: 'Hi',
+      body: '<p>Hi.</p>',
+      attachments: [],
+    });
+    expect(outlook).toMatchObject({
+      to: ['person@example.com', 'second@example.com'],
+      cc: ['boss@example.com'],
+      bcc: ['audit@example.com'],
+    });
   });
 });

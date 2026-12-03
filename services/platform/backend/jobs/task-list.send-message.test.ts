@@ -48,6 +48,22 @@ describe("conversation.send_message's payload", () => {
     );
   });
 
+  it('keeps cc and bcc recipients when present', async () => {
+    const handler = createTaskList({ sql: SQL })['conversation.send_message'];
+    await handler?.({
+      ...PAYLOAD,
+      cc: ['cc1@ext.test'],
+      bcc: ['bcc1@ext.test', 'bcc2@ext.test'],
+    });
+    expect(runSendMessageJob).toHaveBeenCalledWith(
+      SQL,
+      expect.objectContaining({
+        cc: ['cc1@ext.test'],
+        bcc: ['bcc1@ext.test', 'bcc2@ext.test'],
+      }),
+    );
+  });
+
   it('sends without one when the payload names none', async () => {
     const handler = createTaskList({ sql: SQL })['conversation.send_message'];
     await handler?.(PAYLOAD);

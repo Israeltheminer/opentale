@@ -618,8 +618,9 @@ describe('send', () => {
     const resolver = resolveAttachment();
     await natives(transport, resolver)['imap-smtp.send'](
       {
-        to: 'person@example.com',
+        to: 'person@example.com, second@example.com',
         cc: 'watcher@example.com, boss@example.com',
+        bcc: 'audit@example.com, archive@example.com',
         subject: 'Re: Hello',
         html: '<p>Hi.</p>',
         inReplyTo: '<parent@example.com>',
@@ -641,7 +642,9 @@ describe('send', () => {
       { organizationId: 'org_1', storageRef: 's3:org_1/blob-invoice' },
     ]);
     expect(transport.log.sent[0]).toMatchObject({
+      to: 'person@example.com, second@example.com',
       cc: 'watcher@example.com, boss@example.com',
+      bcc: 'audit@example.com, archive@example.com',
       references: ['<root@example.com>', '<parent@example.com>'],
       attachments: [
         {
@@ -744,6 +747,11 @@ describe('send', () => {
   it('refuses a line break in a header before opening a connection', async () => {
     for (const input of [
       { to: 'person@example.com\nbcc: victim@example.com', subject: 'Hi' },
+      {
+        to: 'person@example.com',
+        bcc: 'audit@example.com\r\nSubject: injected',
+        subject: 'Hi',
+      },
       { to: 'person@example.com', subject: 'Hi\r\nbcc: victim@example.com' },
       {
         to: 'person@example.com',

@@ -27,6 +27,9 @@ let conversation: Conversation;
 let undone: {
   sourceMarkdown: string | null;
   attachments?: (typeof INVOICE)[];
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
 };
 let editor: MessageEditorProps | undefined;
 
@@ -76,6 +79,35 @@ vi.mock('./inbox-mobile-back-button', () => ({
 vi.mock('./conversation-header', () => ({
   ConversationHeader: () => null,
   ConversationHeaderSkeleton: () => null,
+}));
+
+vi.mock('./contact-recipient-picker', () => ({
+  ContactRecipientPicker: ({
+    label,
+    emails,
+    onEmailsChange,
+  }: {
+    label?: string;
+    emails: readonly string[];
+    onEmailsChange: (next: string[]) => void;
+  }) => {
+    const field = label ?? 'To';
+    return (
+      <div
+        data-testid={`reply-picker-${field.toLowerCase()}`}
+        data-emails={JSON.stringify(emails)}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            onEmailsChange([...emails, `${field.toLowerCase()}-extra@ext.test`])
+          }
+        >
+          Add {field}
+        </button>
+      </div>
+    );
+  },
 }));
 
 // The composer stands in as what it is seeded with; `message-editor.test.tsx`
@@ -564,5 +596,79 @@ describe('ConversationPanel — marking an opened conversation read', () => {
       />,
     );
     expect(markAsRead).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    conversation = conversationFixture('c1');
+  });
+
+  it('sends edited To, CC, and BCC recipients and resets after send', async () => {
+    const view = render(
+      <ConversationPanel
+        selectedConversationId="c1"
+        onSelectedConversationChange={vi.fn()}
+      />,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: 'Edit' }));
+    await view.user.click(screen.getByRole('button', { name: 'Add To' }));
+    await view.user.click(screen.getByRole('button', { name: 'Add CC' }));
+    await view.user.click(screen.getByRole('button', { name: 'Add BCC' }));
+
+    await act(async () => {
+      await editor?.onSave?.('<p>Reply</p>', undefined, 'Reply');
+    });
+
+    expect(sendMessageViaConnector).toHaveBeenCalledWith({
+      conversationId: 'c1',
+      organizationId: 'org1',
+      content: '<p>Reply</p>',
+      sourceMarkdown: 'Reply',
+      to: ['carla@ext.test', 'to-extra@ext.test'],
+      cc: ['cc-extra@ext.test'],
+      bcc: ['bcc-extra@ext.test'],
+    });
+
+    // Bar collapses and clears custom recipients once sent.
+    expect(screen.queryByTestId('reply-picker-cc')).toBeNull();
+  });
+
+  it('restores To, CC, and BCC when undoing a queued multi-recipient reply', async () => {
+    undone = {
+      sourceMarkdown: 'Reply draft',
+      to: ['carla@ext.test', 'second@ext.test'],
+      cc: ['cc@ext.test'],
+      bcc: ['bcc@ext.test'],
+    };
+    await renderAndUndo();
+
+    const toPicker = await screen.findByTestId('reply-picker-to');
+    expect(toPicker).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['carla@ext.test', 'second@ext.test']),
+    );
+    expect(screen.getByTestId('reply-picker-cc')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['cc@ext.test']),
+    );
+    expect(screen.getByTestId('reply-picker-bcc')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['bcc@ext.test']),
+    );
+  });
+
+  it('hides the email recipient bar for mirrored API conversations', async () => {
+    conversation = { ...conversationFixture('c1'), channel: 'api' };
+    render(
+      <ConversationPanel
+        selectedConversationId="c1"
+        onSelectedConversationChange={vi.fn()}
+      />,
+    );
+    await screen.findByRole('region', { name: 'Composer' });
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 });

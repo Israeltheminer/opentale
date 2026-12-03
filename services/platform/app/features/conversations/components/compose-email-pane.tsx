@@ -83,6 +83,9 @@ const PEOPLE_HEADER = '__people_header__';
 const TEAM_HEADER = '__team_header__';
 const UNASSIGN_TEAM = '__unassign_team__';
 
+/** Stable module-level empty array for `usePersistedState` initial values. */
+const EMPTY_RECIPIENTS: string[] = [];
+
 /**
  * Build the full sender from an edited local part + the inbox's fixed domain.
  * Strips anything from an '@' on (defends against a pasted full address); an
@@ -176,6 +179,20 @@ function ComposeEmailDraft({
     `${draftPrefix}-contact`,
     initialContactId ?? '',
   );
+  const [toEmails, setToEmails, clearToEmails] = usePersistedState<string[]>(
+    `${draftPrefix}-to`,
+    EMPTY_RECIPIENTS,
+  );
+  const [ccEmails, setCcEmails, clearCcEmails] = usePersistedState<string[]>(
+    `${draftPrefix}-cc`,
+    EMPTY_RECIPIENTS,
+  );
+  const [bccEmails, setBccEmails, clearBccEmails] = usePersistedState<string[]>(
+    `${draftPrefix}-bcc`,
+    EMPTY_RECIPIENTS,
+  );
+  const [showCc, setShowCc] = useState(() => ccEmails.length > 0);
+  const [showBcc, setShowBcc] = useState(() => bccEmails.length > 0);
   // The chosen mailbox, by credential id. A draft from before one connector
   // could hold several mailboxes stored the connector slug under `-inbox`;
   // that key is only read to resume such a draft.
@@ -338,9 +355,10 @@ function ComposeEmailDraft({
     !dynamicSender || isSenderAddressValid(effectiveSender, senderDomain);
 
   const hasEmailConnector = emailConnectors.length > 0;
+  const hasRecipients = Boolean(contactId || toEmails.length > 0);
   const canSend = Boolean(
     !connectorsError &&
-    contactId &&
+    hasRecipients &&
     selectedConnector &&
     subject.trim() &&
     hasEmailConnector &&
@@ -354,6 +372,11 @@ function ComposeEmailDraft({
 
   const clearDraftFields = useCallback(() => {
     clearContactId();
+    clearToEmails();
+    clearCcEmails();
+    clearBccEmails();
+    setShowCc(false);
+    setShowBcc(false);
     clearMailboxId();
     clearLegacyInbox();
     clearSenderAddress();
@@ -362,6 +385,9 @@ function ComposeEmailDraft({
     clearAssigneeTeamId();
   }, [
     clearContactId,
+    clearToEmails,
+    clearCcEmails,
+    clearBccEmails,
     clearMailboxId,
     clearLegacyInbox,
     clearSenderAddress,
@@ -446,7 +472,7 @@ function ComposeEmailDraft({
     if (connectorsError) {
       throw new Error(t('compose.emailConnectorReadError'));
     }
-    if (!contactId || !selectedConnector || !subject.trim()) return;
+    if (!hasRecipients || !selectedConnector || !subject.trim()) return;
 
     // Freeze the draft before anything leaves: the request carries the fields
     // as they are now, and a success clears them, so an edit made meanwhile
@@ -468,7 +494,10 @@ function ComposeEmailDraft({
       try {
         const result = await composeEmail({
           organizationId,
-          contactId: contactId,
+          ...(contactId ? { contactId } : {}),
+          ...(toEmails.length > 0 ? { to: toEmails } : {}),
+          ...(ccEmails.length > 0 ? { cc: ccEmails } : {}),
+          ...(bccEmails.length > 0 ? { bcc: bccEmails } : {}),
           connectorName: selectedConnector.slug,
           credentialId: selectedConnector.credentialId,
           subject: subject.trim(),
@@ -504,6 +533,40 @@ function ComposeEmailDraft({
     }
   };
 
+  const ccVisible = showCc || ccEmails.length > 0;
+  const bccVisible = showBcc || bccEmails.length > 0;
+  const toLabelAction =
+    !ccVisible || !bccVisible ? (
+      <Row gap={1}>
+        {!ccVisible && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
+            disabled={isSending}
+            onClick={() => setShowCc(true)}
+            aria-label={t('compose.showCc')}
+          >
+            {t('compose.cc')}
+          </Button>
+        )}
+        {!bccVisible && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
+            disabled={isSending}
+            onClick={() => setShowBcc(true)}
+            aria-label={t('compose.showBcc')}
+          >
+            {t('compose.bcc')}
+          </Button>
+        )}
+      </Row>
+    ) : undefined;
+
   return (
     <>
       <Stack
@@ -537,13 +600,39 @@ function ComposeEmailDraft({
 
           <div className="mx-auto w-full max-w-3xl px-4 pt-4 sm:px-6">
             <Stack gap={4}>
-              {/* The "who" first — external recipient, then internal owner. */}
+              {/* The "who" first — external recipients (To/CC/BCC), then internal owner. */}
               <ContactRecipientPicker
                 organizationId={organizationId}
-                value={contactId || null}
-                onChange={setContactId}
+                required
+                emails={toEmails}
+                onEmailsChange={setToEmails}
+                primaryContactId={contactId || null}
+                onPrimaryContactIdChange={setContactId}
+                labelAction={toLabelAction}
                 disabled={isSending}
               />
+
+              {ccVisible && (
+                <ContactRecipientPicker
+                  organizationId={organizationId}
+                  label={t('compose.cc')}
+                  placeholder={t('compose.ccPlaceholder')}
+                  emails={ccEmails}
+                  onEmailsChange={setCcEmails}
+                  disabled={isSending}
+                />
+              )}
+
+              {bccVisible && (
+                <ContactRecipientPicker
+                  organizationId={organizationId}
+                  label={t('compose.bcc')}
+                  placeholder={t('compose.bccPlaceholder')}
+                  emails={bccEmails}
+                  onEmailsChange={setBccEmails}
+                  disabled={isSending}
+                />
+              )}
 
               <SearchableSelect
                 label={t('compose.assignLabel')}

@@ -1,75 +1,101 @@
 'use client';
 
-import {
-  SearchableSelect,
-  type SearchableSelectOption,
-} from '@tale/ui/searchable-select';
+import { MultiSelect, type MultiSelectOption } from '@tale/ui/multi-select';
 import { useDebounce } from '@tale/ui/use-debounce';
 import { toast } from '@tale/ui/use-toast';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
-import * as z from 'zod';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { ContactCreateDialog } from '@/app/features/contacts/components/contact-create-dialog';
-import { useContact, useContacts } from '@/app/features/contacts/hooks/queries';
 import {
-  canEmailContact,
-  UNKNOWN_CONTACT_EMAIL,
-} from '@/app/features/contacts/lib/contact-data';
+  useContact,
+  useContacts,
+  type Contact,
+} from '@/app/features/contacts/hooks/queries';
+import { canEmailContact } from '@/app/features/contacts/lib/contact-data';
 import { useAbility } from '@/app/hooks/use-ability';
 import { ensureAdaptedQueryData } from '@/app/lib/backend/prefetch';
 import { backendEntityPrefix } from '@/app/lib/backend/query-keys';
 import { useT } from '@/lib/i18n/client';
+import {
+  isValidRecipientEmail,
+  normalizeRecipientList,
+} from '@/lib/shared/conversations/recipients';
 
-/** Marks the "add what you typed" row, carrying the address it would create.
- *  Reading the address off the value rather than off the component's own
- *  state keeps the handler independent of when the picker resets its query
- *  (selecting a row closes the popover, which clears it). */
+/** Marks the "use raw email without creating a contact" action row. */
+const USE_EMAIL_PREFIX = '__use_email__:';
+
+/** Marks the "add what you typed as a contact" action row, carrying the
+ *  address it would create. Reading the address off the value keeps the handler
+ *  independent of when the picker resets its query. */
 const CREATE_PREFIX = '__create_contact__:';
 
-const emailSchema = z.string().email();
-
-interface ContactRecipientPickerProps {
+export interface ContactRecipientPickerProps {
   organizationId: string;
-  /** Selected contact id, or null. */
-  value: string | null;
-  onChange: (contactId: string) => void;
+  label?: string;
+  labelAction?: ReactNode;
+  placeholder?: string;
+  required?: boolean;
+  /** Selected recipient email addresses. */
+  emails: ReadonlyArray<string>;
+  onEmailsChange: (emails: string[]) => void;
+  /** Optional primary contact id (kept in sync when To picks contacts). */
+  primaryContactId?: string | null;
+  onPrimaryContactIdChange?: (contactId: string) => void;
   disabled?: boolean;
   error?: boolean;
+}
+
+interface CachedContactInfo {
+  id: string;
+  label: string;
+  email: string;
 }
 
 function toOption(contact: {
   _id: string;
   name?: string;
   email?: string;
-}): SearchableSelectOption {
+}): MultiSelectOption {
+  const email = contact.email?.trim() ?? '';
   const name = contact.name?.trim();
   return {
-    value: contact._id,
-    label: name || contact.email || contact._id,
-    ...(name && contact.email ? { description: contact.email } : {}),
+    value: email,
+    label: name || email || contact._id,
+    ...(name && email ? { description: email } : {}),
   };
 }
 
 /**
- * Recipient picker for the compose pane — the same {@link SearchableSelect}
- * that backs the assignee/model/agent selectors, fed by the org's contacts.
+ * Multi-recipient picker for Inbox compose and reply — backed by
+ * {@link MultiSelect} with server-side contact search, direct email entry,
+ * and inline contact creation.
  *
- * The typed query narrows the list SERVER-side, so a contact beyond the
- * listing's first page is reachable; the selected contact is read by id and
- * pinned, so narrowing the list never blanks the trigger. Only contacts with
- * a real email address are offered (a contact without one can't be emailed —
- * mirrors the reply path's `customer_email_not_found` guard).
- *
- * An address that matches no contact is offered as a contact to create, so
- * writing to somebody new does not mean leaving compose for the Contacts
- * page. The offer is withheld unless the person may write contacts, because
- * the create door refuses them anyway.
+ * The typed query narrows the list SERVER-side so contacts beyond the first
+ * page remain reachable; previously seen contacts are cached by lowercase email
+ * so selected chips keep their display names even as search results change.
+ * Any valid email address that matches no contact can be used directly (for
+ * all editors) or created as a new contact (when the member may write
+ * contacts).
  */
 export function ContactRecipientPicker({
   organizationId,
-  value,
-  onChange,
+  label,
+  labelAction,
+  placeholder,
+  required,
+  emails,
+  onEmailsChange,
+  primaryContactId,
+  onPrimaryContactIdChange,
   disabled,
   error,
 }: ContactRecipientPickerProps) {
@@ -79,13 +105,55 @@ export function ContactRecipientPicker({
   const triggerId = useId();
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [addEmail, setAddEmail] = useState<string | null>(null);
+  const [contactCache, setContactCache] = useState<
+    Record<string, CachedContactInfo>
+  >({});
   const typed = query.trim();
   const debounced = useDebounce(typed, 300);
 
   const { contacts, isLoading } = useContacts(organizationId, debounced);
-  const selected = useContact(value ?? undefined);
+  const selected = useContact(primaryContactId || undefined);
+
+  useEffect(() => {
+    const updates: Record<string, CachedContactInfo> = {};
+    let hasNew = false;
+
+    const record = (c: Contact) => {
+      if (!canEmailContact(c) || !c.email) return;
+      const email = c.email.trim();
+      const key = email.toLowerCase();
+      const nextLabel = c.name?.trim() || email;
+      const existing = contactCache[key];
+      if (
+        !existing ||
+        existing.id !== c._id ||
+        existing.label !== nextLabel ||
+        existing.email !== email
+      ) {
+        updates[key] = { id: c._id, label: nextLabel, email };
+        hasNew = true;
+      }
+    };
+
+    for (const c of contacts) record(c);
+    if (selected) record(selected);
+
+    if (hasNew) {
+      setContactCache((prev) => ({ ...prev, ...updates }));
+    }
+  }, [contacts, selected, contactCache]);
+
+  const primaryEmail =
+    selected && canEmailContact(selected) ? selected.email?.trim() : undefined;
+
+  const effectiveEmails = useMemo(
+    () =>
+      normalizeRecipientList(primaryEmail ? [primaryEmail, ...emails] : emails),
+    [primaryEmail, emails],
+  );
 
   // Results for a query the user has already moved past are not an answer
   // about that query — offering "add this address" before the search that
@@ -94,60 +162,191 @@ export function ContactRecipientPicker({
 
   const canWriteContacts = ability.can('write', 'knowledgeWrite');
   const wanted = typed.toLowerCase();
-  const offerCreate =
-    canWriteContacts &&
+  const alreadySelected = effectiveEmails.some(
+    (email) => email.toLowerCase() === wanted,
+  );
+  const contactMatchExists = contacts.some(
+    (c) => c.email?.trim().toLowerCase() === wanted,
+  );
+  const offerDirect =
     !isBusy &&
     wanted !== '' &&
-    wanted !== UNKNOWN_CONTACT_EMAIL &&
-    emailSchema.safeParse(wanted).success &&
-    // Scans the RAW rows, before the emailable filter: a contact the list is
-    // hiding still owns its address, and offering to create it would only
-    // earn a duplicate refusal.
-    !contacts.some((c) => c.email?.trim().toLowerCase() === wanted);
+    isValidRecipientEmail(typed) &&
+    !alreadySelected &&
+    !contactMatchExists;
+  const offerCreate = canWriteContacts && offerDirect;
 
-  const options = useMemo<SearchableSelectOption[]>(() => {
-    const rows = contacts.filter(canEmailContact).map(toOption);
-    // The list is a search result, so the selected contact is routinely not
-    // in it; pin it or the trigger loses the name it is showing.
-    if (
-      selected !== null &&
-      canEmailContact(selected) &&
-      !rows.some((row) => row.value === selected._id)
-    ) {
-      rows.unshift({ ...toOption(selected), alwaysVisible: true });
+  const options = useMemo<MultiSelectOption[]>(() => {
+    const rows: MultiSelectOption[] = [];
+    const seen = new Set<string>();
+    for (const contact of contacts) {
+      if (!canEmailContact(contact) || !contact.email) continue;
+      const trimmed = contact.email.trim();
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(toOption(contact));
+    }
+    if (offerDirect) {
+      rows.push({
+        value: `${USE_EMAIL_PREFIX}${typed}`,
+        label: t('compose.useEmail', { email: typed }),
+        alwaysVisible: true,
+        hideCheckbox: true,
+        group: 'direct',
+      });
     }
     if (offerCreate) {
       rows.push({
         value: `${CREATE_PREFIX}${typed}`,
         label: t('compose.addContact', { email: typed }),
         alwaysVisible: true,
-        // Its own group, so the primitive draws a divider above it.
+        hideCheckbox: true,
         group: 'create',
       });
     }
     return rows;
-  }, [contacts, selected, offerCreate, typed, t]);
+  }, [contacts, offerDirect, offerCreate, typed, t]);
+
+  const contactIdByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [key, info] of Object.entries(contactCache)) {
+      map.set(key, info.id);
+    }
+    for (const c of contacts) {
+      if (canEmailContact(c) && c.email) {
+        map.set(c.email.trim().toLowerCase(), c._id);
+      }
+    }
+    if (selected && canEmailContact(selected) && selected.email) {
+      map.set(selected.email.trim().toLowerCase(), selected._id);
+    }
+    return map;
+  }, [contactCache, contacts, selected]);
+
+  const resolveSelectedOption = useCallback(
+    (email: string): MultiSelectOption => {
+      const key = email.trim().toLowerCase();
+      if (
+        selected &&
+        canEmailContact(selected) &&
+        selected.email?.trim().toLowerCase() === key
+      ) {
+        return toOption(selected);
+      }
+      const inList = contacts.find(
+        (c) => canEmailContact(c) && c.email?.trim().toLowerCase() === key,
+      );
+      if (inList) return toOption(inList);
+      const cached = contactCache[key];
+      if (cached) {
+        return {
+          value: email,
+          label: cached.label,
+          ...(cached.label !== cached.email
+            ? { description: cached.email }
+            : {}),
+        };
+      }
+      return { value: email, label: email };
+    },
+    [selected, contacts, contactCache],
+  );
 
   const emptyText = isBusy
     ? t('compose.contactsLoading')
     : typed === ''
       ? t('compose.noContacts')
-      : canWriteContacts && !emailSchema.safeParse(wanted).success
+      : canWriteContacts && !isValidRecipientEmail(typed)
         ? t('compose.noContactsFoundAddHint', { query: typed })
         : t('compose.noContactsFound', { query: typed });
 
+  const syncPrimaryContact = useCallback(
+    (nextEmails: string[]) => {
+      if (!onPrimaryContactIdChange) return;
+      if (primaryContactId) {
+        const stillHasPrimary =
+          primaryEmail !== undefined &&
+          nextEmails.some(
+            (e) => e.toLowerCase() === primaryEmail.toLowerCase(),
+          );
+        if (stillHasPrimary) return;
+      }
+      for (const email of nextEmails) {
+        const matchedId = contactIdByEmail.get(email.toLowerCase());
+        if (matchedId) {
+          if (matchedId !== primaryContactId) {
+            onPrimaryContactIdChange(matchedId);
+          }
+          return;
+        }
+      }
+      if (primaryContactId) {
+        onPrimaryContactIdChange('');
+      }
+    },
+    [
+      onPrimaryContactIdChange,
+      primaryContactId,
+      primaryEmail,
+      contactIdByEmail,
+    ],
+  );
+
   const handleValueChange = useCallback(
-    (next: string) => {
-      if (next.startsWith(CREATE_PREFIX)) {
-        // The row that opened the dialog unmounts with the popover, so the
-        // dialog needs a target that outlives it.
+    (next: string[]) => {
+      const addedCreate = next.find((item) => item.startsWith(CREATE_PREFIX));
+      if (addedCreate !== undefined) {
         restoreFocusRef.current = document.getElementById(triggerId);
-        setAddEmail(next.slice(CREATE_PREFIX.length));
+        setOpen(false);
+        setAddEmail(addedCreate.slice(CREATE_PREFIX.length));
         return;
       }
-      onChange(next);
+
+      const addedDirect = next.find((item) =>
+        item.startsWith(USE_EMAIL_PREFIX),
+      );
+      if (addedDirect !== undefined) {
+        const directEmail = addedDirect.slice(USE_EMAIL_PREFIX.length);
+        const updated = normalizeRecipientList([
+          ...effectiveEmails,
+          directEmail,
+        ]);
+        onEmailsChange(updated);
+        syncPrimaryContact(updated);
+        return;
+      }
+
+      const normalized = normalizeRecipientList(next);
+      onEmailsChange(normalized);
+      syncPrimaryContact(normalized);
     },
-    [onChange, triggerId],
+    [effectiveEmails, onEmailsChange, syncPrimaryContact, triggerId],
+  );
+
+  const handleContactCreated = useCallback(
+    (contactId: string) => {
+      const email = addEmail?.trim();
+      if (email) {
+        const key = email.toLowerCase();
+        setContactCache((prev) => ({
+          ...prev,
+          [key]: prev[key] ?? { id: contactId, label: email, email },
+        }));
+        const updated = normalizeRecipientList([...effectiveEmails, email]);
+        onEmailsChange(updated);
+      }
+      if (onPrimaryContactIdChange && !primaryContactId) {
+        onPrimaryContactIdChange(contactId);
+      }
+    },
+    [
+      addEmail,
+      effectiveEmails,
+      onEmailsChange,
+      onPrimaryContactIdChange,
+      primaryContactId,
+    ],
   );
 
   /**
@@ -184,22 +383,34 @@ export function ContactRecipientPicker({
     [queryClient, organizationId, t],
   );
 
+  const effectiveLabel = label ?? t('compose.to');
+  const effectivePlaceholder = placeholder ?? t('compose.toPlaceholder');
+
   return (
     <>
-      <SearchableSelect
+      <MultiSelect
         id={triggerId}
-        label={t('compose.to')}
-        required
-        value={value}
+        label={effectiveLabel}
+        labelAction={labelAction}
+        required={required}
+        value={effectiveEmails}
         onValueChange={handleValueChange}
         onSearchChange={setQuery}
+        clearSearchOnToggle
+        open={open}
+        onOpenChange={setOpen}
         options={options}
+        resolveSelectedOption={resolveSelectedOption}
         disabled={disabled}
         error={error}
-        placeholder={t('compose.toPlaceholder')}
-        searchPlaceholder={t('compose.searchContacts')}
+        placeholder={effectivePlaceholder}
+        searchPlaceholder={t('compose.searchRecipients')}
         emptyText={emptyText}
-        aria-label={t('compose.to')}
+        chipsMaxHeightClassName="max-h-28"
+        removeChipLabel={(option) =>
+          t('compose.removeRecipient', { recipient: option.label })
+        }
+        aria-label={effectiveLabel}
       />
 
       {addEmail !== null && (
@@ -208,7 +419,7 @@ export function ContactRecipientPicker({
           organizationId={organizationId}
           initialEmail={addEmail}
           onClose={() => setAddEmail(null)}
-          onCreated={onChange}
+          onCreated={handleContactCreated}
           onDuplicateEmail={handleDuplicateEmail}
           restoreFocusRef={restoreFocusRef}
         />

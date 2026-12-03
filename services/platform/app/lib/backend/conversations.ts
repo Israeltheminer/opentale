@@ -66,6 +66,18 @@ function assignmentTargetArg(
   throw new Error(`Missing ${key} for adapted write`);
 }
 
+function emailListArg(
+  args: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = args[key];
+  if (!Array.isArray(value)) return undefined;
+  const strings = value.filter((item): item is string => {
+    return typeof item === 'string' && item.trim().length > 0;
+  });
+  return strings.length > 0 ? strings : undefined;
+}
+
 /** An outbound email's body. `''` is a real body when files go with it — an
  * attachment-only email, which the composer offers Send for — and a missing
  * argument when nothing does. */
@@ -269,13 +281,19 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
     invalidate: invalidateConversations,
   },
   'conversations/mutations:sendMessageViaConnector': {
-    run: (args, ctx) =>
-      backendFetch<{ messageId: string }>(
+    run: (args, ctx) => {
+      const to = emailListArg(args, 'to');
+      const cc = emailListArg(args, 'cc');
+      const bcc = emailListArg(args, 'bcc');
+      return backendFetch<{ messageId: string }>(
         `/conversations/${encodeURIComponent(stringArg(args, 'conversationId'))}/reply`,
         {
           orgId: requireOrg(args, ctx),
           body: {
             content: emailContentArg(args),
+            ...(to ? { to } : {}),
+            ...(cc ? { cc } : {}),
+            ...(bcc ? { bcc } : {}),
             ...(typeof args.sourceMarkdown === 'string'
               ? { sourceMarkdown: args.sourceMarkdown }
               : {}),
@@ -284,15 +302,29 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
               : {}),
           },
         },
-      ).then((body) => body.messageId),
+      ).then((body) => body.messageId);
+    },
     invalidate: invalidateConversations,
   },
   'conversations/mutations:composeEmailConversation': {
-    run: (args, ctx) =>
-      backendFetch<unknown>('/conversations/compose', {
+    run: (args, ctx) => {
+      const contactId =
+        typeof args.contactId === 'string' && args.contactId.length > 0
+          ? args.contactId
+          : undefined;
+      const to = emailListArg(args, 'to');
+      const cc = emailListArg(args, 'cc');
+      const bcc = emailListArg(args, 'bcc');
+      if (!contactId && !to) {
+        throw new Error('Missing contactId or to for adapted write');
+      }
+      return backendFetch<unknown>('/conversations/compose', {
         orgId: requireOrg(args, ctx),
         body: {
-          contactId: stringArg(args, 'contactId'),
+          ...(contactId ? { contactId } : {}),
+          ...(to ? { to } : {}),
+          ...(cc ? { cc } : {}),
+          ...(bcc ? { bcc } : {}),
           connectorName: stringArg(args, 'connectorName'),
           ...(typeof args.credentialId === 'string'
             ? { credentialId: args.credentialId }
@@ -313,7 +345,8 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
             ? { attachments: args.attachments }
             : {}),
         },
-      }),
+      });
+    },
     invalidate: invalidateConversations,
   },
   'conversations/mutations:undoSendMessage': {

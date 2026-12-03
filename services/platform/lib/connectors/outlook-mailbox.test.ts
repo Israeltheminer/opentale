@@ -208,6 +208,41 @@ describe('an Outlook credential that names a mailbox acts on that mailbox [CONN-
     expect(out).toMatchObject({ sent: true, messageId: '<d1@example.com>' });
   });
 
+  it('forwards to, cc, and bcc arrays into Graph draft recipients', async () => {
+    const fake = graph((call) =>
+      call.url.endsWith('/send')
+        ? { status: 202 }
+        : {
+            status: 201,
+            body: { id: 'draft-1', internetMessageId: '<d1@example.com>' },
+          },
+    );
+
+    await run(
+      'send_message',
+      {
+        to: ['mia@example.net', 'noah@example.net'],
+        cc: ['ada@example.net'],
+        bcc: ['audit@example.net', 'legal@example.net'],
+        subject: 'Re: Spring offer',
+        body: 'Hello',
+      },
+      { config: { mailbox: SHARED }, http: fake.http },
+    );
+
+    expect(fake.calls[0]?.body).toMatchObject({
+      toRecipients: [
+        { emailAddress: { address: 'mia@example.net' } },
+        { emailAddress: { address: 'noah@example.net' } },
+      ],
+      ccRecipients: [{ emailAddress: { address: 'ada@example.net' } }],
+      bccRecipients: [
+        { emailAddress: { address: 'audit@example.net' } },
+        { emailAddress: { address: 'legal@example.net' } },
+      ],
+    });
+  });
+
   it('keeps an address’s other characters inside its path segment', async () => {
     const fake = graph(() => ({ status: 200, body: { value: [] } }));
 

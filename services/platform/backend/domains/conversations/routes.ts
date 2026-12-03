@@ -5,6 +5,10 @@ import { z } from 'zod';
 
 import { BULK_CONVERSATION_LIMIT } from '../../../lib/shared/conversations/bulk-limit.ts';
 import { hasBodyOrAttachments } from '../../../lib/shared/conversations/outbound-content.ts';
+import {
+  isValidRecipientEmail,
+  MAX_RECIPIENTS_PER_FIELD,
+} from '../../../lib/shared/conversations/recipients.ts';
 import { AppError } from '../../../lib/shared/errors/app-error';
 import type { Auth } from '../../auth/auth.ts';
 import { requireOrgMember, type OrgEnv } from '../../auth/org.ts';
@@ -114,6 +118,19 @@ const EMPTY_EMAIL_ISSUE = {
 };
 
 const statusSchema = z.enum(['open', 'closed', 'spam', 'archived']);
+
+const recipientEmailSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(320)
+  .refine(isValidRecipientEmail, {
+    message: 'invalid recipient email address',
+  });
+
+const recipientListSchema = z
+  .array(recipientEmailSchema)
+  .max(MAX_RECIPIENTS_PER_FIELD);
 
 /**
  * The Inbox connector filter, read from whichever key the caller sent. The
@@ -451,6 +468,9 @@ export function createConversationRoutes(deps: {
     const body = z
       .object({
         content: z.string().max(200_000),
+        to: recipientListSchema.min(1).optional(),
+        cc: recipientListSchema.optional(),
+        bcc: recipientListSchema.optional(),
         sourceMarkdown: z.string().max(200_000).optional(),
         attachments: z.array(attachmentSchema).max(50).optional(),
       })
@@ -464,6 +484,9 @@ export function createConversationRoutes(deps: {
         conversationId: c.req.param('id'),
         organizationId: c.get('orgId'),
         content: body.data.content,
+        ...(body.data.to?.length ? { to: body.data.to } : {}),
+        ...(body.data.cc?.length ? { cc: body.data.cc } : {}),
+        ...(body.data.bcc?.length ? { bcc: body.data.bcc } : {}),
         ...(body.data.sourceMarkdown !== undefined
           ? { sourceMarkdown: body.data.sourceMarkdown }
           : {}),
@@ -478,13 +501,16 @@ export function createConversationRoutes(deps: {
     }
   });
 
-  /** Start a new outbound email conversation with a contact. As on a
-   * reply, an empty `content` beside files is an attachment-only email. */
+  /** Start a new outbound email conversation with one or more recipients. As on
+   * a reply, an empty `content` beside files is an attachment-only email. */
   app.post('/compose', async (c) => {
     if (!viewerCanWrite(c.get('orgMember').role)) return forbidWrite(c);
     const body = z
       .object({
-        contactId: z.string().min(1).max(64),
+        contactId: z.string().min(1).max(64).optional(),
+        to: recipientListSchema.optional(),
+        cc: recipientListSchema.optional(),
+        bcc: recipientListSchema.optional(),
         connectorName: z.string().min(1).max(128),
         credentialId: z.string().min(1).max(128).optional(),
         subject: z.string().min(1).max(1000),
@@ -496,13 +522,25 @@ export function createConversationRoutes(deps: {
         attachments: z.array(attachmentSchema).max(50).optional(),
       })
       .refine(hasBodyOrAttachments, EMPTY_EMAIL_ISSUE)
+      .refine(
+        (data) => Boolean(data.contactId || (data.to && data.to.length > 0)),
+        {
+          path: ['to'],
+          message: 'at least one recipient is required',
+        },
+      )
       .safeParse(await c.req.json());
     if (!body.success) return invalidBodyResponse(c, body.error);
     try {
       await refuseForeignAttachments(c, body.data.attachments);
       const result = await composeEmailConversation(deps.sql, {
         organizationId: c.get('orgId'),
-        contactId: body.data.contactId,
+        ...(body.data.contactId !== undefined
+          ? { contactId: body.data.contactId }
+          : {}),
+        ...(body.data.to?.length ? { to: body.data.to } : {}),
+        ...(body.data.cc?.length ? { cc: body.data.cc } : {}),
+        ...(body.data.bcc?.length ? { bcc: body.data.bcc } : {}),
         connectorName: body.data.connectorName,
         ...(body.data.credentialId !== undefined
           ? { credentialId: body.data.credentialId }

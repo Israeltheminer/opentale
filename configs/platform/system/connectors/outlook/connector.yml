@@ -460,6 +460,9 @@ actions:
         cc:
           type: string
           description: 'CC recipient email address, or an array of addresses.'
+        bcc:
+          type: string
+          description: 'BCC recipient email address, or an array of addresses.'
         attachments:
           type: array
           description: 'Array of file attachments, each with name (string), contentType (string), and either contentBytes (base64-encoded string) or url (a file storage URL to fetch the bytes from).'
@@ -484,6 +487,7 @@ actions:
           toRecipients: to.map((address) => ({ emailAddress: { address } })),
         };
         if (input.cc != null) draft.ccRecipients = addresses(input.cc).map((address) => ({ emailAddress: { address } }));
+        if (input.bcc != null) draft.bccRecipients = addresses(input.bcc).map((address) => ({ emailAddress: { address } }));
         const cr = await ctx.http.post(`${graphRoot}/messages`, { headers: h, body: JSON.stringify(draft) });
         check(cr, 'draft creation');
         const created = cr.json();

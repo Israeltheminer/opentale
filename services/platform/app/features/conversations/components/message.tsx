@@ -269,6 +269,11 @@ export function Message({
   const activePreview =
     previewIndex >= 0 ? previewImages[previewIndex] : undefined;
 
+  const hasMultipleTo = (message.to?.length ?? 0) > 1;
+  const hasCc = (message.cc?.length ?? 0) > 0;
+  const hasBcc = (message.bcc?.length ?? 0) > 0;
+  const showRecipients = hasMultipleTo || hasCc || hasBcc;
+
   return (
     <Stack gap={0}>
       <div
@@ -316,6 +321,28 @@ export function Message({
               }
               return null;
             })()}
+            {showRecipients && (
+              <div className="border-border/60 text-muted-foreground space-y-0.5 border-b px-3 py-1.5 text-xs">
+                {(message.to?.length ?? 0) > 0 && (
+                  <div className="break-words">
+                    <span className="font-medium">{t('message.toLabel')}</span>{' '}
+                    {message.to?.join(', ')}
+                  </div>
+                )}
+                {hasCc && (
+                  <div className="break-words">
+                    <span className="font-medium">{t('message.ccLabel')}</span>{' '}
+                    {message.cc?.join(', ')}
+                  </div>
+                )}
+                {hasBcc && (
+                  <div className="break-words">
+                    <span className="font-medium">{t('message.bccLabel')}</span>{' '}
+                    {message.bcc?.join(', ')}
+                  </div>
+                )}
+              </div>
+            )}
             <Text as="div" variant="body-sm" className="leading-5">
               <EmailPreview html={message.content} cidMap={cidMap} />
             </Text>

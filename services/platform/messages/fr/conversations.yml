@@ -37,8 +37,20 @@ compose:
   title: Nouvel e-mail
   description: Démarre une nouvelle conversation par e-mail avec un contact.
   to: À
-  toPlaceholder: Sélectionne un contact
-  searchContacts: Rechercher des contacts
+  toPlaceholder: Sélectionner ou saisir des destinataires
+  cc: Cc
+  bcc: Cci
+  ccPlaceholder: Ajouter des destinataires en Cc
+  bccPlaceholder: Ajouter des destinataires en Cci
+  showCc: Ajouter des destinataires en Cc
+  showBcc: Ajouter des destinataires en Cci
+  searchRecipients: Rechercher un contact ou saisir un e-mail
+  useEmail: 'Utiliser « {email} »'
+  removeRecipient: 'Retirer {recipient}'
+  replyRecipients: Destinataires
+  editRecipients: Modifier
+  doneEditingRecipients: Terminé
+  replyAll: Répondre à tous
   contactsLoading: Chargement des contacts…
   noContacts: Aucun contact avec une adresse e-mail pour l'instant
   noContactsFound: Aucun contact ne correspond à « {query} »
@@ -207,6 +219,9 @@ message:
   notDelivered: Non remis
   retrySend: Réessayer
   discard: Supprimer
+  toLabel: 'À :'
+  ccLabel: 'Cc :'
+  bccLabel: 'Cci :'
 list:
   empty: Aucune conversation dans cet onglet
   loadFailed: Échec du chargement des conversations

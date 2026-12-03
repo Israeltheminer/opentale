@@ -165,4 +165,52 @@ describe('an outbound email that carries only files', () => {
     ).rejects.toThrow('Missing content');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('forwards to, cc, and bcc on compose (including without contactId) and reply', async () => {
+    const fetchSpy = vi
+      .spyOn(window, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ conversationId: 'c-new', messageId: 'm1' }),
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ messageId: 'm2' })));
+
+    await run(COMPOSE, {
+      organizationId: 'org1',
+      to: ['alice@example.com', 'bob@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+      connectorName: 'imap-smtp',
+      subject: 'Multi',
+      content: '<p>Hi</p>',
+    });
+
+    expect(sentBody(fetchSpy)).toEqual({
+      to: ['alice@example.com', 'bob@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+      connectorName: 'imap-smtp',
+      subject: 'Multi',
+      content: '<p>Hi</p>',
+    });
+
+    await run(REPLY, {
+      conversationId: 'c1',
+      to: ['alice@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+      content: '<p>Reply</p>',
+    });
+
+    const replyBody = JSON.parse(
+      String((fetchSpy.mock.calls[1]?.[1] as { body?: string })?.body),
+    );
+    expect(replyBody).toEqual({
+      content: '<p>Reply</p>',
+      to: ['alice@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+    });
+  });
 });

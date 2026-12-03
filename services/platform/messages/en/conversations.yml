@@ -35,8 +35,20 @@ compose:
   title: New email
   description: Start a new email conversation with a contact.
   to: To
-  toPlaceholder: Select a contact
-  searchContacts: Search contacts
+  toPlaceholder: Select or enter recipients
+  cc: CC
+  bcc: BCC
+  ccPlaceholder: Add CC recipients
+  bccPlaceholder: Add BCC recipients
+  showCc: Add CC recipients
+  showBcc: Add BCC recipients
+  searchRecipients: Search contacts or enter email
+  useEmail: 'Use "{email}"'
+  removeRecipient: 'Remove {recipient}'
+  replyRecipients: Recipients
+  editRecipients: Edit
+  doneEditingRecipients: Done
+  replyAll: Reply all
   contactsLoading: Loading contacts…
   noContacts: No contacts with an email address yet
   noContactsFound: No contacts match "{query}"
@@ -198,6 +210,9 @@ message:
   notDelivered: Not delivered
   retrySend: Retry
   discard: Delete
+  toLabel: 'To:'
+  ccLabel: 'CC:'
+  bccLabel: 'BCC:'
 list:
   empty: No conversations in this tab
   loadFailed: Couldn't load conversations

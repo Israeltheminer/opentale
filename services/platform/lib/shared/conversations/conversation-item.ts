@@ -18,6 +18,7 @@ import { isEpochMs } from '@tale/shared/schemas/epoch-ms';
 
 import { getConversationMessageSortTime } from './message-order';
 import { cleanMessagePreview } from './message-preview';
+import { extractRecipientAddresses } from './recipients';
 import { UNKNOWN_CONTACT_EMAIL } from './reply-recipient';
 
 const LAST_MESSAGE_PREVIEW_MAX_CHARS = 200;
@@ -71,6 +72,9 @@ export interface ProjectedMessage {
   status: string;
   scheduledSendAt?: number;
   errorMessage?: string;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
   attachment?: {
     url: string;
     filename: string;
@@ -140,6 +144,9 @@ function projectConversationMessage(
         }))
       : undefined;
   const deliveryState = message.deliveryState || 'sent';
+  const to = extractRecipientAddresses(metadata.to);
+  const cc = extractRecipientAddresses(metadata.cc);
+  const bcc = extractRecipientAddresses(metadata.bcc);
   return {
     id: message.id,
     sender:
@@ -175,6 +182,9 @@ function projectConversationMessage(
     ...(deliveryState === 'failed' && typeof metadata.error === 'string'
       ? { errorMessage: metadata.error }
       : {}),
+    ...(to !== undefined ? { to } : {}),
+    ...(cc !== undefined ? { cc } : {}),
+    ...(bcc !== undefined ? { bcc } : {}),
     ...(attachment !== undefined ? { attachment } : {}),
     ...(attachments !== undefined ? { attachments } : {}),
   };

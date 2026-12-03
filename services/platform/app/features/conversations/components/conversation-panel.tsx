@@ -30,7 +30,13 @@ import { useDocumentTitle } from '@/app/hooks/use-document-title';
 import { useThrottledScroll } from '@/app/hooks/use-throttled-scroll';
 import { backendErrorFromResponse } from '@/app/lib/backend/adapters';
 import { useT } from '@/lib/i18n/client';
-import { hasReplyRecipient } from '@/lib/shared/conversations/reply-recipient';
+import { normalizeRecipientList } from '@/lib/shared/conversations/recipients';
+import { mailboxSideAddress } from '@/lib/shared/conversations/reply-from';
+import {
+  hasReplyRecipient,
+  UNKNOWN_CONTACT_EMAIL,
+} from '@/lib/shared/conversations/reply-recipient';
+import { isRecord } from '@/lib/utils/type-utils';
 
 import {
   useDeleteConversation,
@@ -59,6 +65,7 @@ import {
   type StoredAttachment,
   storedAttachedFile,
 } from './message-editor/types';
+import { ReplyRecipientsBar } from './reply-recipients-bar';
 import { SuggestedReplyCard } from './suggested-reply-card';
 
 const MessageEditor = lazyComponent(
@@ -206,6 +213,70 @@ export function ConversationPanel({
     Record<string, AttachedFile[]>
   >({});
 
+  interface ReplyRecipientsDraft {
+    to?: string[];
+    cc: string[];
+    bcc: string[];
+    expanded: boolean;
+  }
+  const [replyRecipientsById, setReplyRecipientsById] = useState<
+    Record<string, ReplyRecipientsDraft>
+  >({});
+
+  const defaultReplyTo = useMemo(() => {
+    if (!conversation || conversation.channel === 'api') return [];
+    const contactEmail = conversation.contact.email?.trim();
+    if (contactEmail && contactEmail !== UNKNOWN_CONTACT_EMAIL) {
+      return [contactEmail];
+    }
+    const latest = conversation.messages[conversation.messages.length - 1];
+    return latest?.to ? normalizeRecipientList(latest.to) : [];
+  }, [conversation]);
+
+  const currentReplyDraft = conversation
+    ? replyRecipientsById[conversation.id]
+    : undefined;
+  const effectiveTo = currentReplyDraft?.to ?? defaultReplyTo;
+  const effectiveCc = currentReplyDraft?.cc ?? [];
+  const effectiveBcc = currentReplyDraft?.bcc ?? [];
+  const recipientsExpanded = currentReplyDraft?.expanded ?? false;
+
+  const replyAllAddresses = useMemo(() => {
+    if (!conversation || conversation.channel === 'api') return [];
+    const latest = conversation.messages[conversation.messages.length - 1];
+    if (!latest) return [];
+    const mailbox = channelSourceOf(conversation, mailboxes).mailbox;
+    const ourSide = mailboxSideAddress(
+      isRecord(conversation.metadata) ? conversation.metadata : undefined,
+      conversation.direction,
+    );
+    const exclude = new Set(
+      [
+        ...effectiveTo,
+        ...(ourSide ? [ourSide] : []),
+        ...(mailbox?.fromAddress ? [mailbox.fromAddress] : []),
+      ].map((addr) => addr.trim().toLowerCase()),
+    );
+    return normalizeRecipientList([
+      ...(latest.to ?? []),
+      ...(latest.cc ?? []),
+    ]).filter((addr) => !exclude.has(addr.toLowerCase()));
+  }, [conversation, mailboxes, effectiveTo]);
+
+  const updateReplyDraft = (
+    conversationId: string,
+    updater: (prev: ReplyRecipientsDraft) => ReplyRecipientsDraft,
+  ) => {
+    setReplyRecipientsById((current) => {
+      const prev = current[conversationId] ?? {
+        cc: [],
+        bcc: [],
+        expanded: false,
+      };
+      return { ...current, [conversationId]: updater(prev) };
+    });
+  };
+
   const { formatDate } = useFormatDate();
 
   const [isThreadCollapsed, setIsThreadCollapsed] = useState(true);
@@ -317,30 +388,53 @@ export function ConversationPanel({
     }
 
     // The door's own rule: a mirrored conversation replies through its
-    // source, any other needs its contact's address (#3912).
-    if (
-      !hasReplyRecipient({
-        channel: conversation.channel,
-        contactEmail: conversation.contact.email,
-      })
-    ) {
+    // source, any other needs at least one recipient address (#3912).
+    const isApiChannel = conversation.channel === 'api';
+    if (isApiChannel) {
+      if (
+        !hasReplyRecipient({
+          channel: conversation.channel,
+          contactEmail: conversation.contact.email,
+        })
+      ) {
+        console.error('No contact email found in conversation');
+        throw new Error(tConversations('panel.contactEmailNotFound'));
+      }
+    } else if (effectiveTo.length === 0) {
       console.error('No contact email found in conversation');
       throw new Error(tConversations('panel.contactEmailNotFound'));
     }
 
-    // The door takes the content and derives everything else from the
-    // conversation: `POST /conversations/:id/reply` accepts content,
-    // sourceMarkdown and attachments alone, so a connector, recipient or
-    // subject assembled here never left the browser.
+    const contactEmailLower = conversation.contact.email?.trim().toLowerCase();
+    const isCustomTo =
+      !isApiChannel &&
+      (effectiveTo.length !== 1 ||
+        effectiveTo[0]?.toLowerCase() !== contactEmailLower);
+
+    // The door takes the content (and optional recipient overrides for email
+    // threads) and derives the route and subject from the conversation.
     await sendMessageViaConnector({
       conversationId: conversation._id,
       organizationId: conversation.organizationId,
       content: message,
+      ...(isCustomTo ? { to: effectiveTo } : {}),
+      ...(!isApiChannel && effectiveCc.length > 0 ? { cc: effectiveCc } : {}),
+      ...(!isApiChannel && effectiveBcc.length > 0
+        ? { bcc: effectiveBcc }
+        : {}),
       ...(sourceMarkdown ? { sourceMarkdown } : {}),
       ...(uploadedAttachments?.length
         ? { attachments: uploadedAttachments }
         : {}),
     });
+
+    if (!isApiChannel) {
+      setReplyRecipientsById((current) => {
+        if (!(conversation.id in current)) return current;
+        const { [conversation.id]: _cleared, ...rest } = current;
+        return rest;
+      });
+    }
   };
 
   const handleUndoSend = (messageId: string) => {
@@ -349,7 +443,7 @@ export function ConversationPanel({
     undoSendMessage(
       { messageId: messageId },
       {
-        onSuccess: ({ sourceMarkdown, attachments }) => {
+        onSuccess: ({ sourceMarkdown, attachments, to, cc, bcc }) => {
           // An attachment-only reply has no markdown to hand back; its files
           // alone are the draft.
           const files = (attachments ?? []).map(storedAttachedFile);
@@ -362,6 +456,29 @@ export function ConversationPanel({
                   content: sourceMarkdown ?? '',
                   attachments: files,
                 },
+              },
+            }));
+          }
+          const contactEmailLower = conversation?.contact.email
+            ?.trim()
+            .toLowerCase();
+          const hasCustomTo =
+            to !== undefined &&
+            to.length > 0 &&
+            (to.length > 1 ||
+              to[0]?.trim().toLowerCase() !== contactEmailLower);
+          if (hasCustomTo || (cc && cc.length > 0) || (bcc && bcc.length > 0)) {
+            setReplyRecipientsById((current) => ({
+              ...current,
+              [conversationId]: {
+                ...(to?.length ? { to } : {}),
+                cc: cc ?? [],
+                bcc: bcc ?? [],
+                expanded: Boolean(
+                  (cc && cc.length > 0) ||
+                  (bcc && bcc.length > 0) ||
+                  (to && to.length > 1),
+                ),
               },
             }));
           }
@@ -672,6 +789,40 @@ export function ConversationPanel({
                     discarding={discardSuggestedReply.isPending}
                     onUse={handleUseSuggestedReply}
                     onDiscard={handleDiscardSuggestedReply}
+                  />
+                )}
+                {conversation.channel !== 'api' && (
+                  <ReplyRecipientsBar
+                    organizationId={conversation.organizationId}
+                    to={effectiveTo}
+                    cc={effectiveCc}
+                    bcc={effectiveBcc}
+                    onToChange={(next) =>
+                      updateReplyDraft(conversation.id, (prev) => ({
+                        ...prev,
+                        to: next,
+                      }))
+                    }
+                    onCcChange={(next) =>
+                      updateReplyDraft(conversation.id, (prev) => ({
+                        ...prev,
+                        cc: next,
+                      }))
+                    }
+                    onBccChange={(next) =>
+                      updateReplyDraft(conversation.id, (prev) => ({
+                        ...prev,
+                        bcc: next,
+                      }))
+                    }
+                    replyAllAddresses={replyAllAddresses}
+                    expanded={recipientsExpanded}
+                    onExpandedChange={(expanded) =>
+                      updateReplyDraft(conversation.id, (prev) => ({
+                        ...prev,
+                        expanded,
+                      }))
+                    }
                   />
                 )}
                 <MessageEditor

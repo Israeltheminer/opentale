@@ -25,6 +25,7 @@ export function buildSendInput(args: {
   connectorName: string;
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
   contentType?: string;
@@ -57,6 +58,7 @@ export function buildSendInput(args: {
     return {
       to: recipients,
       ...(args.cc && args.cc.length > 0 && { cc: joinRecipients(args.cc) }),
+      ...(args.bcc && args.bcc.length > 0 && { bcc: joinRecipients(args.bcc) }),
       subject: args.subject,
       ...(html ? { html: args.body } : { text: args.body }),
       ...(args.inReplyTo !== undefined && { inReplyTo: args.inReplyTo }),
@@ -82,6 +84,9 @@ export function buildSendInput(args: {
   };
   if (args.cc && args.cc.length > 0) {
     base.cc = connector === 'outlook' ? args.cc : joinRecipients(args.cc);
+  }
+  if (args.bcc && args.bcc.length > 0) {
+    base.bcc = connector === 'outlook' ? args.bcc : joinRecipients(args.bcc);
   }
   if (args.inReplyTo) base.inReplyTo = args.inReplyTo;
   if (args.references && args.references.length > 0) {

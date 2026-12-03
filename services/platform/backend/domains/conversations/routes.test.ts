@@ -538,6 +538,72 @@ describe('conversations route — an email that carries only files', () => {
     expect(replyToConversation).not.toHaveBeenCalled();
     expect(composeEmailConversation).not.toHaveBeenCalled();
   });
+
+  it('forwards multi-recipient to, cc, and bcc on POST /compose without requiring contactId', async () => {
+    const res = await post('/compose', {
+      to: ['alice@example.com', 'bob@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+      connectorName: 'imap-smtp',
+      subject: 'Hello',
+      content: '<p>Hi</p>',
+    });
+
+    expect(res.status).toBe(201);
+    expect(composeEmailConversation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        to: ['alice@example.com', 'bob@example.com'],
+        cc: ['cc@example.com'],
+        bcc: ['bcc@example.com'],
+      }),
+    );
+  });
+
+  it('refuses POST /compose with neither contactId nor to, or with an invalid recipient address', async () => {
+    const missing = await post('/compose', {
+      connectorName: 'imap-smtp',
+      subject: 'Hello',
+      content: '<p>Hi</p>',
+    });
+    expect(missing.status).toBe(400);
+
+    const invalid = await post('/compose', {
+      to: ['not-an-email'],
+      connectorName: 'imap-smtp',
+      subject: 'Hello',
+      content: '<p>Hi</p>',
+    });
+    expect(invalid.status).toBe(400);
+
+    const invalidReply = await post('/c1/reply', {
+      content: '<p>Hi</p>',
+      bcc: ['bad\nheader@example.com'],
+    });
+    expect(invalidReply.status).toBe(400);
+    expect(composeEmailConversation).not.toHaveBeenCalled();
+    expect(replyToConversation).not.toHaveBeenCalled();
+  });
+
+  it('forwards to, cc, and bcc on POST /:id/reply', async () => {
+    const res = await post('/c1/reply', {
+      content: '<p>Reply</p>',
+      to: ['alice@example.com'],
+      cc: ['cc@example.com'],
+      bcc: ['bcc@example.com'],
+    });
+
+    expect(res.status).toBe(201);
+    expect(replyToConversation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        conversationId: 'c1',
+        to: ['alice@example.com'],
+        cc: ['cc@example.com'],
+        bcc: ['bcc@example.com'],
+      }),
+    );
+  });
 });
 
 /**

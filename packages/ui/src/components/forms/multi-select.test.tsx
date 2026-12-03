@@ -412,4 +412,103 @@ describe('MultiSelect', () => {
       expect(combobox.querySelector('svg')).toBeInTheDocument();
     });
   });
+
+  describe('server search, pinned actions, and labelAction', () => {
+    it('notifies onSearchChange as the user types and resets on close', async () => {
+      const onSearchChange = vi.fn();
+      const { user } = renderSelect({ onSearchChange });
+
+      await user.click(screen.getByText('Open select'));
+      await user.type(screen.getByRole('combobox'), 'ban');
+      expect(onSearchChange).toHaveBeenLastCalledWith('ban');
+
+      await user.keyboard('{Escape}');
+      expect(onSearchChange).toHaveBeenLastCalledWith('');
+    });
+
+    it('keeps alwaysVisible rows visible alongside emptyText and draws group separators', async () => {
+      const { user } = renderSelect({
+        options: [
+          ...options,
+          {
+            value: 'use-direct',
+            label: 'Use "zz"',
+            group: 'direct',
+            alwaysVisible: true,
+            hideCheckbox: true,
+          },
+          {
+            value: 'create-contact',
+            label: 'Add "zz" as a contact',
+            group: 'create',
+            alwaysVisible: true,
+            hideCheckbox: true,
+          },
+        ],
+      });
+
+      await user.click(screen.getByText('Open select'));
+      await user.type(screen.getByRole('combobox'), 'zz');
+
+      expect(screen.getByText('No results')).toBeInTheDocument();
+      const directRow = screen.getByRole('option', { name: 'Use "zz"' });
+      expect(directRow).toBeInTheDocument();
+      expect(directRow.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(
+        screen.getByRole('option', { name: 'Add "zz" as a contact' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('separator')).toBeInTheDocument();
+    });
+
+    it('clears the search query on toggle when clearSearchOnToggle is set', async () => {
+      const onSearchChange = vi.fn();
+      const { user } = renderSelect({
+        clearSearchOnToggle: true,
+        onSearchChange,
+      });
+
+      await user.click(screen.getByText('Open select'));
+      const input = screen.getByRole('combobox');
+      await user.type(input, 'app');
+      await user.click(screen.getByRole('option', { name: /Apple/i }));
+
+      expect(input).toHaveValue('');
+      expect(onSearchChange).toHaveBeenLastCalledWith('');
+    });
+
+    it('resolves selected chips via resolveSelectedOption when omitted from options', () => {
+      render(
+        <MultiSelect
+          value={['missing-1']}
+          onValueChange={vi.fn()}
+          options={[]}
+          resolveSelectedOption={(val) =>
+            val === 'missing-1'
+              ? { value: 'missing-1', label: 'Ada Lovelace' }
+              : undefined
+          }
+          aria-label="Recipients"
+        />,
+      );
+
+      const chipText = screen.getByText('Ada Lovelace');
+      expect(chipText).toBeInTheDocument();
+      expect(chipText.closest('[data-unmatched]')).toBeNull();
+    });
+
+    it('renders labelAction inline opposite the label', () => {
+      render(
+        <MultiSelect
+          value={[]}
+          onValueChange={vi.fn()}
+          options={options}
+          label="To"
+          labelAction={<button type="button">CC</button>}
+        />,
+      );
+
+      expect(screen.getByText('To')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'CC' })).toBeInTheDocument();
+    });
+  });
 });

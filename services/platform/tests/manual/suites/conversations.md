@@ -594,6 +594,18 @@ subject.
   **Preview** on the first image opens that picture in the image preview, and
   the next control moves to the second image. A chip that reads **No longer
   available** (`conversations.attachment.unavailable`) shows neither control.
+- [ ] `CONV-F41` · **Send and reply to multiple To, CC, and BCC recipients** —
+  In **New email**, pick two contacts or direct email addresses in **To**
+  (`conversations.compose.to`), reveal **CC** (`conversations.compose.cc`) and
+  **BCC** (`conversations.compose.bcc`) via their toggles, add a recipient to
+  each, and send → The created thread's message bubble lists `To:`, `CC:`, and
+  `BCC:` (`conversations.message.toLabel`, `conversations.message.ccLabel`,
+  `conversations.message.bccLabel`), and all recipients receive the email
+  (with BCC hidden from To/CC headers). In an open email thread, click **Edit**
+  (`conversations.compose.editRecipients`) above the reply composer (or **Reply
+  all** `conversations.compose.replyAll`), adjust **To**, **CC**, and **BCC**,
+  and send → The queued reply displays the chosen recipients, undoing restores
+  them, and once sent the reply delivers to each recipient.
 
 ## Boundary & error tests
 
