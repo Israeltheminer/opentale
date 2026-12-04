@@ -24,6 +24,7 @@ import {
   useState,
   type SetStateAction,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { HomePanelToggle } from '@/app/features/home/components/home-panel-toggle';
 import { useDocumentTitle } from '@/app/hooks/use-document-title';
@@ -67,6 +68,13 @@ import {
 } from './message-editor/types';
 import { ReplyRecipientsBar } from './reply-recipients-bar';
 import { SuggestedReplyCard } from './suggested-reply-card';
+import {
+  moveVisibleToBcc,
+  VISIBLE_RECIPIENTS_GUARD_THRESHOLD,
+  VisibleRecipientsGuardDialog,
+  type VisibleRecipientsGuardDecision,
+  visibleRecipientList,
+} from './visible-recipients-guard';
 
 const MessageEditor = lazyComponent(
   () =>
@@ -222,6 +230,16 @@ export function ConversationPanel({
   const [replyRecipientsById, setReplyRecipientsById] = useState<
     Record<string, ReplyRecipientsDraft>
   >({});
+  const [replyGuardPrompt, setReplyGuardPrompt] = useState<{
+    resolve: (decision: VisibleRecipientsGuardDecision) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    setReplyGuardPrompt((current) => {
+      current?.resolve('cancel');
+      return null;
+    });
+  }, [selectedConversationId]);
 
   const defaultReplyTo = useMemo(() => {
     if (!conversation || conversation.channel === 'api') return [];
@@ -240,6 +258,16 @@ export function ConversationPanel({
   const effectiveCc = currentReplyDraft?.cc ?? [];
   const effectiveBcc = currentReplyDraft?.bcc ?? [];
   const recipientsExpanded = currentReplyDraft?.expanded ?? false;
+
+  const replySelfAddress = useMemo(() => {
+    if (!conversation || conversation.channel === 'api') return '';
+    const ourSide = mailboxSideAddress(
+      isRecord(conversation.metadata) ? conversation.metadata : undefined,
+      conversation.direction,
+    );
+    if (ourSide) return ourSide;
+    return channelSourceOf(conversation, mailboxes).mailbox?.fromAddress ?? '';
+  }, [conversation, mailboxes]);
 
   const replyAllAddresses = useMemo(() => {
     if (!conversation || conversation.channel === 'api') return [];
@@ -276,6 +304,24 @@ export function ConversationPanel({
       return { ...current, [conversationId]: updater(prev) };
     });
   };
+
+  const handleMoveReplyToBcc =
+    conversation && replySelfAddress
+      ? () => {
+          const next = moveVisibleToBcc({
+            to: effectiveTo,
+            cc: effectiveCc,
+            bcc: effectiveBcc,
+            selfAddress: replySelfAddress,
+          });
+          updateReplyDraft(conversation.id, () => ({
+            to: next.to,
+            cc: next.cc,
+            bcc: next.bcc,
+            expanded: true,
+          }));
+        }
+      : undefined;
 
   const { formatDate } = useFormatDate();
 
@@ -334,9 +380,46 @@ export function ConversationPanel({
     message: string,
     attachments?: AttachedFile[],
     sourceMarkdown?: string,
-  ) => {
+  ): Promise<boolean | void> => {
     if (!conversation) {
       return;
+    }
+
+    // The door's own rule: a mirrored conversation replies through its
+    // source, any other needs at least one recipient address (#3912).
+    const isApiChannel = conversation.channel === 'api';
+    if (isApiChannel) {
+      if (
+        !hasReplyRecipient({
+          channel: conversation.channel,
+          contactEmail: conversation.contact.email,
+        })
+      ) {
+        console.error('No contact email found in conversation');
+        throw new Error(tConversations('panel.contactEmailNotFound'));
+      }
+    } else if (effectiveTo.length === 0) {
+      console.error('No contact email found in conversation');
+      throw new Error(tConversations('panel.contactEmailNotFound'));
+    }
+
+    if (
+      !isApiChannel &&
+      visibleRecipientList(effectiveTo, effectiveCc).length >=
+        VISIBLE_RECIPIENTS_GUARD_THRESHOLD
+    ) {
+      const decision = await new Promise<VisibleRecipientsGuardDecision>(
+        (resolve) => {
+          flushSync(() => {
+            setReplyGuardPrompt({ resolve });
+          });
+        },
+      );
+      if (decision === 'cancel') return false;
+      if (decision === 'move-to-bcc') {
+        handleMoveReplyToBcc?.();
+        return false;
+      }
     }
 
     let uploadedAttachments: StoredAttachment[] | undefined;
@@ -385,24 +468,6 @@ export function ConversationPanel({
           };
         }),
       );
-    }
-
-    // The door's own rule: a mirrored conversation replies through its
-    // source, any other needs at least one recipient address (#3912).
-    const isApiChannel = conversation.channel === 'api';
-    if (isApiChannel) {
-      if (
-        !hasReplyRecipient({
-          channel: conversation.channel,
-          contactEmail: conversation.contact.email,
-        })
-      ) {
-        console.error('No contact email found in conversation');
-        throw new Error(tConversations('panel.contactEmailNotFound'));
-      }
-    } else if (effectiveTo.length === 0) {
-      console.error('No contact email found in conversation');
-      throw new Error(tConversations('panel.contactEmailNotFound'));
     }
 
     const contactEmailLower = conversation.contact.email?.trim().toLowerCase();
@@ -815,6 +880,7 @@ export function ConversationPanel({
                         bcc: next,
                       }))
                     }
+                    onMoveToBcc={handleMoveReplyToBcc}
                     replyAllAddresses={replyAllAddresses}
                     expanded={recipientsExpanded}
                     onExpandedChange={(expanded) =>
@@ -1019,6 +1085,34 @@ export function ConversationPanel({
           </PanelFooter>
         )}
       </Stack>
+
+      {replyGuardPrompt && (
+        <VisibleRecipientsGuardDialog
+          open
+          to={effectiveTo}
+          cc={effectiveCc}
+          bcc={effectiveBcc}
+          onCancel={() => {
+            const prompt = replyGuardPrompt;
+            setReplyGuardPrompt(null);
+            prompt.resolve('cancel');
+          }}
+          onMoveToBcc={
+            handleMoveReplyToBcc
+              ? () => {
+                  const prompt = replyGuardPrompt;
+                  setReplyGuardPrompt(null);
+                  prompt.resolve('move-to-bcc');
+                }
+              : undefined
+          }
+          onConfirm={() => {
+            const prompt = replyGuardPrompt;
+            setReplyGuardPrompt(null);
+            prompt.resolve('confirm');
+          }}
+        />
+      )}
     </Skeletonize>
   );
 }

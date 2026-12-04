@@ -36,8 +36,9 @@ export interface MessageEditorProps {
    * files and Send as the editor's own send does, until it settles.
    */
   sending?: boolean;
-  /** Resolve only after sending succeeds; reject to retain the draft/files
-   * and let the editor report the failure. */
+  /** Resolve only after sending succeeds (return `false` to cancel before
+   * sending without clearing the draft or reporting an error); reject to
+   * retain the draft/files and let the editor report the failure. */
   onSave?: (
     message: string,
     attachments?: AttachedFile[],
@@ -47,7 +48,7 @@ export interface MessageEditorProps {
      * the draft back — it is never part of the outbound email.
      */
     sourceMarkdown?: string,
-  ) => void | Promise<void>;
+  ) => void | boolean | Promise<void | boolean>;
   messageId?: string;
   businessId?: string;
   conversationId?: string;

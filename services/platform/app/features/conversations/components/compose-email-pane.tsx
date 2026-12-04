@@ -61,6 +61,14 @@ import {
 } from '../lib/email-connectors';
 import { ContactRecipientPicker } from './contact-recipient-picker';
 import { messageDraftKeys, type AttachedFile } from './message-editor/types';
+import {
+  moveVisibleToBcc,
+  VISIBLE_RECIPIENTS_GUARD_THRESHOLD,
+  VisibleRecipientsBanner,
+  VisibleRecipientsGuardDialog,
+  type VisibleRecipientsGuardDecision,
+  visibleRecipientList,
+} from './visible-recipients-guard';
 
 // Milkdown is heavy; load it only once compose is open (mirrors the reply
 // composer in the conversation panel).
@@ -216,6 +224,9 @@ function ComposeEmailDraft({
     usePersistedState(`${draftPrefix}-assignee-team`, '');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [guardPrompt, setGuardPrompt] = useState<{
+    resolve: (decision: VisibleRecipientsGuardDecision) => void;
+  } | null>(null);
   const { pending: isSending } = useComposeSend(draftPrefix);
   // Only a pane that is still open follows its sent email to the conversation.
   const mountedRef = useRef(false);
@@ -464,15 +475,50 @@ function ComposeEmailDraft({
     );
   };
 
+  const handleMoveToBcc = effectiveSender
+    ? () => {
+        const next = moveVisibleToBcc({
+          to: toEmails,
+          cc: ccEmails,
+          bcc: bccEmails,
+          selfAddress: effectiveSender,
+        });
+        setToEmails(next.to);
+        setCcEmails(next.cc);
+        setBccEmails(next.bcc);
+        setContactId('');
+        setShowCc(false);
+        setShowBcc(true);
+      }
+    : undefined;
+
   const handleSend = async (
     message: string,
     attachments?: AttachedFile[],
     sourceMarkdown?: string,
-  ) => {
+  ): Promise<boolean | void> => {
     if (connectorsError) {
       throw new Error(t('compose.emailConnectorReadError'));
     }
     if (!hasRecipients || !selectedConnector || !subject.trim()) return;
+
+    if (
+      visibleRecipientList(toEmails, ccEmails).length >=
+      VISIBLE_RECIPIENTS_GUARD_THRESHOLD
+    ) {
+      const decision = await new Promise<VisibleRecipientsGuardDecision>(
+        (resolve) => {
+          flushSync(() => {
+            setGuardPrompt({ resolve });
+          });
+        },
+      );
+      if (decision === 'cancel') return false;
+      if (decision === 'move-to-bcc') {
+        handleMoveToBcc?.();
+        return false;
+      }
+    }
 
     // Freeze the draft before anything leaves: the request carries the fields
     // as they are now, and a success clears them, so an edit made meanwhile
@@ -633,6 +679,13 @@ function ComposeEmailDraft({
                   disabled={isSending}
                 />
               )}
+
+              <VisibleRecipientsBanner
+                to={toEmails}
+                cc={ccEmails}
+                onMoveToBcc={handleMoveToBcc}
+                disabled={isSending}
+              />
 
               <SearchableSelect
                 label={t('compose.assignLabel')}
@@ -874,6 +927,34 @@ function ComposeEmailDraft({
           description={t('compose.discardConfirm.description')}
           confirmText={t('compose.discard')}
           onConfirm={discardDraft}
+        />
+      )}
+
+      {guardPrompt && (
+        <VisibleRecipientsGuardDialog
+          open
+          to={toEmails}
+          cc={ccEmails}
+          bcc={bccEmails}
+          onCancel={() => {
+            const prompt = guardPrompt;
+            setGuardPrompt(null);
+            prompt.resolve('cancel');
+          }}
+          onMoveToBcc={
+            handleMoveToBcc
+              ? () => {
+                  const prompt = guardPrompt;
+                  setGuardPrompt(null);
+                  prompt.resolve('move-to-bcc');
+                }
+              : undefined
+          }
+          onConfirm={() => {
+            const prompt = guardPrompt;
+            setGuardPrompt(null);
+            prompt.resolve('confirm');
+          }}
         />
       )}
     </>

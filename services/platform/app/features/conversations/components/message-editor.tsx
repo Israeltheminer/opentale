@@ -291,7 +291,12 @@ function MilkdownEditorInner({
     if ((html.trim() || attachedFiles.length > 0) && onSave) {
       startSendingTransition(async () => {
         try {
-          await onSave(html, attachedFiles, hasBody ? markdown : undefined);
+          const result = await onSave(
+            html,
+            attachedFiles,
+            hasBody ? markdown : undefined,
+          );
+          if (result === false) return;
 
           setAttachedFiles([]);
           setIsImproveMode(false);

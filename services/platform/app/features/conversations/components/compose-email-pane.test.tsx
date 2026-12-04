@@ -733,7 +733,7 @@ describe('ComposeEmailPane — a send in flight', () => {
     expect(persisted.get(`${DRAFT}-mailbox`) ?? '').toBe('');
   });
 
-  it('toggles CC and BCC pickers, sends multi-To + CC + BCC without requiring contactId, and clears them on send', async () => {
+  it('toggles CC and BCC pickers, confirms the visible-recipient guardrail, sends multi-To + CC + BCC without requiring contactId, and clears them on send', async () => {
     persisted.delete(`${DRAFT}-contact`);
     const onSent = vi.fn();
     const view = renderCompose(onSent);
@@ -755,9 +755,20 @@ describe('ComposeEmailPane — a send in flight', () => {
     await view.user.click(screen.getByRole('button', { name: 'Seed CC' }));
     await view.user.click(screen.getByRole('button', { name: 'Seed BCC' }));
 
+    expect(screen.getByText('3 visible recipients in To/CC')).toBeVisible();
     await checkAccessibility(view.container);
 
-    const payload = await pressSend(view);
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: /Send to 3 visible recipients/i,
+    });
+    expect(dialog).toBeVisible();
+    expect(composeMock).not.toHaveBeenCalled();
+
+    await view.user.click(screen.getByRole('button', { name: 'Send anyway' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+
+    const payload = composeMock.mock.calls[0]?.[0];
     expect(payload).toMatchObject({
       to: ['alice@example.com', 'bob@example.com'],
       cc: ['cc@example.com'],
@@ -770,5 +781,79 @@ describe('ComposeEmailPane — a send in flight', () => {
     expect(persisted.has(`${DRAFT}-to`)).toBe(false);
     expect(persisted.has(`${DRAFT}-cc`)).toBe(false);
     expect(persisted.has(`${DRAFT}-bcc`)).toBe(false);
+  });
+
+  it('moves visible To/CC recipients to BCC from the banner and skips the dialog once only BCC holds multiple addresses', async () => {
+    persisted.delete(`${DRAFT}-contact`);
+    const onSent = vi.fn();
+    const view = renderCompose(onSent);
+
+    await view.user.click(
+      screen.getByRole('button', { name: 'Add CC recipients' }),
+    );
+    await view.user.click(screen.getByRole('button', { name: 'Seed To' }));
+    await view.user.click(screen.getByRole('button', { name: 'Seed CC' }));
+
+    expect(screen.getByText('3 visible recipients in To/CC')).toBeVisible();
+    await view.user.click(
+      screen.getByRole('button', { name: 'Move all to BCC' }),
+    );
+
+    expect(
+      screen.queryByText(/visible recipients in To\/CC/i),
+    ).not.toBeInTheDocument();
+    expect(persisted.get(`${DRAFT}-to`)).toEqual(['jobs@support.test']);
+    expect(persisted.get(`${DRAFT}-cc`)).toEqual([]);
+    expect(persisted.get(`${DRAFT}-bcc`)).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+      'cc@example.com',
+    ]);
+
+    const payload = await pressSend(view);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(payload).toMatchObject({
+      to: ['jobs@support.test'],
+      bcc: ['alice@example.com', 'bob@example.com', 'cc@example.com'],
+    });
+  });
+
+  it('cancels pre-send guardrail dialog without sending or clearing draft, and supports Move all to BCC from the dialog', async () => {
+    persisted.delete(`${DRAFT}-contact`);
+    const onSent = vi.fn();
+    const view = renderCompose(onSent);
+
+    await view.user.click(screen.getByRole('button', { name: 'Seed To' }));
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+
+    await screen.findByRole('dialog', {
+      name: /Send to 2 visible recipients/i,
+    });
+    await view.user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(composeMock).not.toHaveBeenCalled();
+    expect(persisted.get(`${DRAFT}-to`)).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+    ]);
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: /Send to 2 visible recipients/i,
+    });
+    const moveButtons = screen.getAllByRole('button', {
+      name: 'Move all to BCC',
+    });
+    const dialogMoveBtn = moveButtons.find((btn) => dialog.contains(btn));
+    if (!dialogMoveBtn) throw new Error('Expected Move all to BCC in dialog');
+    await view.user.click(dialogMoveBtn);
+
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(composeMock).not.toHaveBeenCalled();
+    expect(persisted.get(`${DRAFT}-to`)).toEqual(['jobs@support.test']);
+    expect(persisted.get(`${DRAFT}-bcc`)).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+    ]);
   });
 });
