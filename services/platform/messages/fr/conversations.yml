@@ -185,6 +185,11 @@ editor:
   replyImproved: Réponse améliorée
   attachFile: Joindre un fichier
   send: Envoyer le message
+  staffCommands:
+    menuLabel: Commandes d'équipe
+    csatLabel: Insérer le sondage CSAT
+    csatDescription: "Ajoute l'invite d'évaluation Activ CSAT ([[activ:csat]])"
+    csatTooltip: "Insérer l'invite /csat"
 attachment:
   download: Télécharger
   preview: Aperçu

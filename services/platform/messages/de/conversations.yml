@@ -179,6 +179,11 @@ editor:
   replyImproved: Antwort verbessert
   attachFile: Datei anhängen
   send: Nachricht senden
+  staffCommands:
+    menuLabel: Team-Befehle
+    csatLabel: CSAT-Umfrage einfügen
+    csatDescription: 'Fügt die Activ-CSAT-Bewertungsaufforderung hinzu ([[activ:csat]])'
+    csatTooltip: /csat-Bewertungsaufforderung einfügen
 attachment:
   download: Herunterladen
   preview: Vorschau

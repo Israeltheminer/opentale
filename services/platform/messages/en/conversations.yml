@@ -177,6 +177,11 @@ editor:
   replyImproved: Reply improved
   attachFile: Attach file
   send: Send message
+  staffCommands:
+    menuLabel: Staff commands
+    csatLabel: Insert CSAT survey
+    csatDescription: 'Adds the Activ CSAT rating prompt ([[activ:csat]])'
+    csatTooltip: Insert /csat rating prompt
 attachment:
   download: Download
   preview: Preview

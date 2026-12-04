@@ -8,6 +8,7 @@ import { Tooltip } from '@tale/ui/tooltip';
 import {
   LoaderCircleIcon,
   PaperclipIcon,
+  StarIcon,
   WandSparklesIcon,
 } from 'lucide-react';
 import { memo, useRef, type ReactNode } from 'react';
@@ -27,6 +28,7 @@ interface EditorActionBarProps {
   hasContent: boolean;
   attachedFiles: AttachedFile[];
   onFileAttach: (file: AttachedFile) => void;
+  onInsertCsat?: () => void;
   onImproveOpen: () => void;
   onImproveSubmit: () => void;
   onSend: () => void;
@@ -43,6 +45,7 @@ export const EditorActionBar = memo(function EditorActionBar({
   hasContent,
   attachedFiles,
   onFileAttach,
+  onInsertCsat,
   onImproveOpen,
   onImproveSubmit,
   onSend,
@@ -104,6 +107,21 @@ export const EditorActionBar = memo(function EditorActionBar({
               )}
             </Button>
           </Tooltip>
+          {onInsertCsat && (
+            <Tooltip
+              content={tConversations('editor.staffCommands.csatTooltip')}
+            >
+              <Button
+                onClick={onInsertCsat}
+                disabled={disabled || isLoading || isImproving || isSending}
+                variant="ghost"
+                size="icon"
+                aria-label={tConversations('editor.staffCommands.csatLabel')}
+              >
+                <StarIcon className="size-4" />
+              </Button>
+            </Tooltip>
+          )}
         </HStack>
       )}
       {isImproveMode && <div />}

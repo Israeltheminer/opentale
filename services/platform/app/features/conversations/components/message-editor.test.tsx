@@ -10,6 +10,11 @@ import { render, screen } from '@/tests/utils/render';
 let renderCount = 0;
 let capturedOnSend: (() => void) | null = null;
 let capturedOnImproveSubmit: (() => void) | null = null;
+let capturedOnInsertCsat: (() => void) | null = null;
+let capturedDefaultValue: string | undefined;
+let capturedMarkdownUpdated:
+  | ((ctx: undefined, markdown: string) => void)
+  | null = null;
 // What the Improve with AI call answers; a test that reaches it sets it.
 const improveCall = vi.fn();
 let capturedOnFileAttach: ((file: AttachedFile) => void) | null = null;
@@ -32,7 +37,26 @@ let liveHtml = MOCK_EDITOR_HTML;
 vi.mock('@milkdown/crepe', () => {
   class MockCrepe {
     static Feature = { Placeholder: 'placeholder' };
-    on() {}
+    constructor(config?: { defaultValue?: string }) {
+      capturedDefaultValue = config?.defaultValue;
+    }
+    on(
+      register: (listener: {
+        markdownUpdated: (
+          cb: (ctx: undefined, markdown: string) => void,
+        ) => void;
+        focus: (cb: () => void) => void;
+        blur: (cb: () => void) => void;
+      }) => void,
+    ) {
+      register({
+        markdownUpdated: (cb) => {
+          capturedMarkdownUpdated = cb;
+        },
+        focus: () => {},
+        blur: () => {},
+      });
+    }
     get editor() {
       return {
         action: (action: (ctx: undefined) => unknown) => action(undefined),
@@ -105,22 +129,36 @@ vi.mock('./message-editor/editor-action-bar', () => ({
   EditorActionBar: ({
     onSend,
     onFileAttach,
+    onInsertCsat,
     onImproveSubmit,
     isSending,
   }: {
     onSend: () => void;
     onFileAttach: (file: AttachedFile) => void;
+    onInsertCsat?: () => void;
     onImproveSubmit: () => void;
     isSending: boolean;
   }) => {
     capturedOnSend = onSend;
     capturedOnImproveSubmit = onImproveSubmit;
     capturedOnFileAttach = onFileAttach;
+    capturedOnInsertCsat = onInsertCsat ?? null;
     barSending = isSending;
     return (
-      <button data-testid="send-button" onClick={onSend}>
-        Send
-      </button>
+      <>
+        <button data-testid="send-button" onClick={onSend}>
+          Send
+        </button>
+        {onInsertCsat && (
+          <button
+            type="button"
+            data-testid="insert-csat-button"
+            onClick={onInsertCsat}
+          >
+            Insert CSAT
+          </button>
+        )}
+      </>
     );
   },
 }));
@@ -497,6 +535,58 @@ describe('MessageEditor', () => {
       );
 
       expect(listedFiles).toEqual([invoice, picked]);
+    });
+  });
+
+  describe('staff slash commands', () => {
+    it('opens the /csat menu on slash input and inserts the Activ CSAT block cleanly', async () => {
+      liveMarkdown = 'Thanks for contacting us! /cs';
+      render(
+        <MessageEditor
+          organizationId="org_test"
+          messageId="conv-csat-1"
+          onSave={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        capturedMarkdownUpdated?.(undefined, liveMarkdown);
+      });
+
+      const listbox = screen.getByRole('listbox', {
+        name: 'editor.staffCommands.menuLabel',
+      });
+      expect(listbox).toBeVisible();
+      const option = screen.getByRole('option');
+      expect(option).toHaveTextContent('/csat');
+
+      await act(async () => {
+        option.click();
+      });
+
+      expect(screen.queryByRole('listbox')).toBeNull();
+      expect(capturedDefaultValue).toBe(
+        'Thanks for contacting us!\n\nPlease rate your support experience below:\n[[activ:csat]]',
+      );
+    });
+
+    it('appends the CSAT snippet from the quick-insert action button', async () => {
+      liveMarkdown = 'Happy to help.';
+      render(
+        <MessageEditor
+          organizationId="org_test"
+          messageId="conv-csat-2"
+          onSave={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        capturedOnInsertCsat?.();
+      });
+
+      expect(capturedDefaultValue).toBe(
+        'Happy to help.\n\nPlease rate your support experience below:\n[[activ:csat]]',
+      );
     });
   });
 

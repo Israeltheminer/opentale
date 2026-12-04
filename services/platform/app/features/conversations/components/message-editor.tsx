@@ -14,7 +14,14 @@ import { Row } from '@tale/ui/layout';
 import { Text } from '@tale/ui/text';
 import { toast } from '@tale/ui/use-toast';
 import { LoaderIcon } from 'lucide-react';
-import { useState, useEffect, useRef, useCallback, useTransition } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  useCallback,
+  useTransition,
+} from 'react';
 
 import { usePersistedState } from '@/app/hooks/use-persisted-state';
 import { useAuth } from '@/app/hooks/use-session-user';
@@ -34,6 +41,13 @@ import { FileAttachmentsList } from './message-editor/file-attachments-list';
 import { ImproveMode } from './message-editor/improve-mode';
 import { MESSAGE_EDITOR_FRAME_CLASS } from './message-editor/message-editor-placeholder';
 import { toOutboundHtml } from './message-editor/outbound-html';
+import {
+  filterStaffCommands,
+  insertStaffSnippet,
+  matchStaffCommandQuery,
+  STAFF_COMMANDS,
+  type StaffCommand,
+} from './message-editor/staff-commands';
 import {
   type AttachedFile,
   type MessageEditorProps,
@@ -100,8 +114,13 @@ function MilkdownEditorInner({
   const [programmaticContent, setProgrammaticContent] = useState<string | null>(
     null,
   );
+  const [programmaticRev, setProgrammaticRev] = useState(0);
+  const [slashCommandQuery, setSlashCommandQuery] = useState<string | null>(
+    null,
+  );
 
   const crepeRef = useRef<Crepe | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   // Seed from pending only when the pending payload changes — not when the
   // body is cleared after send (that used to re-write the undo draft into
   // localStorage right before remount).
@@ -139,6 +158,7 @@ function MilkdownEditorInner({
         listener.markdownUpdated((_ctx, markdown) => {
           setMessage(markdown);
           setHasContent(markdown.trim().length > 0);
+          setSlashCommandQuery(matchStaffCommandQuery(markdown));
         });
         listener.focus(() => setIsFocused(true));
         listener.blur(() => setIsFocused(false));
@@ -146,7 +166,7 @@ function MilkdownEditorInner({
 
       return editor;
     },
-    [programmaticContent],
+    [programmaticContent, programmaticRev],
   );
 
   const [isLoading] = useInstance();
@@ -339,6 +359,56 @@ function MilkdownEditorInner({
     [setAttachedFiles],
   );
 
+  const matchingCommands = useMemo(
+    () => filterStaffCommands(slashCommandQuery),
+    [slashCommandQuery],
+  );
+
+  const handleInsertStaffCommand = useCallback(
+    (command: StaffCommand) => {
+      const currentMarkdown =
+        crepeRef.current?.editor.action((ctx) => getMarkdown()(ctx)) ?? message;
+      const next = insertStaffSnippet(currentMarkdown, command.snippet);
+      setMessage(next);
+      setHasContent(next.trim().length > 0);
+      setProgrammaticContent(next);
+      setProgrammaticRev((rev) => rev + 1);
+      setSlashCommandQuery(null);
+    },
+    [message, setMessage],
+  );
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || isImproveMode || disabled || isSending) return undefined;
+    const firstCommand = matchingCommands[0];
+    if (!firstCommand) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSlashCommandQuery(null);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleInsertStaffCommand(firstCommand);
+      }
+    };
+
+    frame.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => {
+      frame.removeEventListener('keydown', onKeyDown, { capture: true });
+    };
+  }, [
+    isImproveMode,
+    disabled,
+    isSending,
+    matchingCommands,
+    handleInsertStaffCommand,
+  ]);
+
   const handleCloseImproveMode = useCallback(() => {
     setIsImproveMode(false);
     setImproveInstruction('');
@@ -355,7 +425,7 @@ function MilkdownEditorInner({
 
   return (
     <>
-      <div className={MESSAGE_EDITOR_FRAME_CLASS}>
+      <div ref={frameRef} className={MESSAGE_EDITOR_FRAME_CLASS}>
         <div
           className={cn(
             // On a short viewport (a phone held sideways, a laptop at 200 %)
@@ -463,6 +533,52 @@ function MilkdownEditorInner({
           disabled={isSending}
         />
 
+        {!isImproveMode &&
+          !disabled &&
+          !isSending &&
+          matchingCommands.length > 0 && (
+            <div
+              role="listbox"
+              aria-label={tConversations('editor.staffCommands.menuLabel')}
+              className="border-border bg-popover text-popover-foreground mb-1 flex flex-col gap-1 rounded-lg border p-1 shadow-sm"
+            >
+              {matchingCommands.map((command, index) => (
+                <button
+                  key={command.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === 0}
+                  onClick={() => handleInsertStaffCommand(command)}
+                  className="hover:bg-accent focus-visible:bg-accent flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors"
+                >
+                  <Row gap={2} className="min-w-0">
+                    <Text
+                      as="span"
+                      variant="caption"
+                      className="text-foreground font-mono font-medium"
+                    >
+                      {command.trigger}
+                    </Text>
+                    <Text
+                      as="span"
+                      variant="muted"
+                      className="truncate text-xs"
+                    >
+                      {tConversations(command.labelKey)}
+                    </Text>
+                  </Row>
+                  <Text
+                    as="span"
+                    variant="caption"
+                    className="text-muted-foreground hidden truncate sm:inline"
+                  >
+                    {tConversations(command.descriptionKey)}
+                  </Text>
+                </button>
+              ))}
+            </div>
+          )}
+
         <EditorActionBar
           {...(replyDestination !== undefined ? { replyDestination } : {})}
           disabled={disabled}
@@ -474,6 +590,10 @@ function MilkdownEditorInner({
           hasContent={hasContent}
           attachedFiles={attachedFiles}
           onFileAttach={handleFileAttach}
+          onInsertCsat={() => {
+            const csat = STAFF_COMMANDS[0];
+            if (csat) handleInsertStaffCommand(csat);
+          }}
           onImproveOpen={handleOpenInstructionTextarea}
           onImproveSubmit={handleImproveSubmit}
           onSend={handleSendMessage}
