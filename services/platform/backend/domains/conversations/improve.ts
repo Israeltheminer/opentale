@@ -2,13 +2,18 @@ import type { Sql } from 'postgres';
 
 import { estimateTokens } from '../../../lib/chat/types.ts';
 import { EmptyReplyError } from '../../core/automations_builder/chat_wire';
-import { createBuilderModel } from '../../core/automations_builder/model_call';
+import {
+  createBuilderModel,
+  type BuilderModelTarget,
+} from '../../core/automations_builder/model_call';
 import {
   resolveDirectModel,
+  type DirectModelTarget,
   type PreferredChatModel,
 } from '../../core/chat/generate_title';
 import type { ActionCtx } from '../../core/lib/ctx';
 import { internal } from '../../core/lib/handler_names';
+import { directActiveCredential } from '../../core/lib/providers/direct_credential';
 import { logDetail } from '../../db/unavailable.ts';
 import { createCtxShim } from '../../lib/ctx-shim.ts';
 import { chatShimHandlers } from '../chat/shim.ts';
@@ -73,58 +78,38 @@ export function buildImprovePrompt(args: {
   ];
 }
 
+/** Default OpenRouter model for Inbox Improve (free tier with paid fallback). */
+export const DEFAULT_IMPROVE_MODEL_ID = 'google/gemma-4-26b-a4b-it:free';
+export const DEFAULT_IMPROVE_FALLBACK_MODEL_ID = 'google/gemma-4-26b-a4b-it';
+
 /** The longest a rewrite may hold its worst case: its own deadline, with
  * room to spare. */
 const IMPROVE_CALL_MAX_MS = IMPROVE_TIMEOUT_MS + 60_000;
 
-/**
- * Rewrites the draft. Refuses with `IMPROVE_UNAVAILABLE` (409) when no
- * direct-credentialed provider serves a model in this organization, with
- * `IMPROVE_NO_MODEL_ACCESS` (403) when the models served are all closed to
- * the writer by its model access rules, with `BUDGET_EXCEEDED` (429) when a limit that binds the
- * writer has too little room for the rewrite's worst case — the call is a
- * direct call (`governance/direct-calls.ts`), held against their limits
- * while it runs and booked in its hold's place — and with `IMPROVE_FAILED`
- * (502) when the provider answered nothing usable.
- */
-export async function improveConversationMessage(
+/** Ordered OpenRouter targets for Inbox Improve: free primary + paid fallback. */
+export function getOpenRouterImproveTargets(): BuilderModelTarget[] {
+  const primaryId =
+    process.env.IMPROVE_MODEL_ID?.trim() || DEFAULT_IMPROVE_MODEL_ID;
+  const fallbackId =
+    process.env.IMPROVE_FALLBACK_MODEL_ID?.trim() ||
+    DEFAULT_IMPROVE_FALLBACK_MODEL_ID;
+  const targets: BuilderModelTarget[] = [
+    { providerSlug: 'openrouter', modelId: primaryId },
+  ];
+  if (fallbackId !== primaryId) {
+    targets.push({ providerSlug: 'openrouter', modelId: fallbackId });
+  }
+  return targets;
+}
+
+async function runImproveAttempt(
   sql: Sql,
+  ctx: ActionCtx,
   args: ImproveMessageArgs,
+  target: BuilderModelTarget | DirectModelTarget,
+  messages: ReturnType<typeof buildImprovePrompt>,
+  deadline: AbortController,
 ): Promise<{ improvedMessage: string }> {
-  if (args.originalMessage.trim().length === 0) {
-    throw new ConversationError(
-      'IMPROVE_EMPTY',
-      'There is no draft to improve',
-      400,
-    );
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the reused title lane; every ctx facility it touches is covered by chatShimHandlers
-  const ctx = createCtxShim(chatShimHandlers(sql)) as unknown as ActionCtx;
-  const preferred: PreferredChatModel | null = await ctx.runQuery(
-    internal.user_preferences.queries.getChatModelInternal,
-    { userId: args.userId, organizationId: args.organizationId },
-  );
-  const picked = await resolveDirectModel(
-    ctx,
-    args.organizationId,
-    preferred,
-    args.userId,
-  );
-  if ('missing' in picked) {
-    throw picked.missing === 'model-access'
-      ? new ConversationError(
-          'IMPROVE_NO_MODEL_ACCESS',
-          'None of the models that could rewrite this message is open to you under the organization’s model access rules',
-          403,
-        )
-      : new ConversationError(
-          'IMPROVE_UNAVAILABLE',
-          'No AI provider can rewrite messages in this organization yet — connect one under Settings › AI providers',
-          409,
-        );
-  }
-  const { target } = picked;
-  const messages = buildImprovePrompt(args);
   const call = {
     organizationId: args.organizationId,
     provider: target.providerSlug,
@@ -166,51 +151,154 @@ export async function improveConversationMessage(
       );
     });
   };
+
+  const model = createBuilderModel(ctx, {
+    organizationId: args.organizationId,
+    target,
+    maxTokens: IMPROVE_MAX_OUTPUT_TOKENS,
+    signal: deadline.signal,
+  });
+  let reply: Awaited<ReturnType<typeof model>>;
+  try {
+    reply = await model({
+      messages,
+      temperature: IMPROVE_TEMPERATURE,
+      turn: 1,
+    });
+  } catch (error) {
+    if (error instanceof EmptyReplyError && error.usage !== undefined) {
+      await book(error.usage);
+    } else {
+      await release();
+    }
+    throw error;
+  }
+  if (reply.usage !== undefined) await book(reply.usage);
+  else await release();
+  const improved = reply.content.trim();
+  if (improved.length === 0) {
+    throw new ConversationError(
+      'IMPROVE_FAILED',
+      'The model answered with an empty rewrite — try again',
+      502,
+    );
+  }
+  return { improvedMessage: improved };
+}
+
+/**
+ * Rewrites the draft. When OpenRouter has an active direct credential, tries
+ * the configured Gemma primary model (`IMPROVE_MODEL_ID`) with sequential
+ * fallback (`IMPROVE_FALLBACK_MODEL_ID`) before falling back to the
+ * organization's sticky chat / first servable model via `resolveDirectModel`.
+ */
+export async function improveConversationMessage(
+  sql: Sql,
+  args: ImproveMessageArgs,
+): Promise<{ improvedMessage: string }> {
+  if (args.originalMessage.trim().length === 0) {
+    throw new ConversationError(
+      'IMPROVE_EMPTY',
+      'There is no draft to improve',
+      400,
+    );
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the reused title lane; every ctx facility it touches is covered by chatShimHandlers
+  const ctx = createCtxShim(chatShimHandlers(sql)) as unknown as ActionCtx;
+  const messages = buildImprovePrompt(args);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), IMPROVE_TIMEOUT_MS);
+
   try {
-    const model = createBuilderModel(ctx, {
-      organizationId: args.organizationId,
-      target,
-      maxTokens: IMPROVE_MAX_OUTPUT_TOKENS,
-      signal: deadline.signal,
-    });
-    let reply: Awaited<ReturnType<typeof model>>;
-    try {
-      reply = await model({
-        messages,
-        temperature: IMPROVE_TEMPERATURE,
-        turn: 1,
-      });
-    } catch (error) {
-      if (error instanceof EmptyReplyError && error.usage !== undefined) {
-        await book(error.usage);
-      } else {
-        await release();
+    const openRouterRow: unknown = await ctx.runQuery(
+      internal.provider_credentials.queries.getDefaultCredentialInternal,
+      { organizationId: args.organizationId, providerSlug: 'openrouter' },
+    );
+    if (directActiveCredential(openRouterRow) !== null) {
+      const targets = getOpenRouterImproveTargets();
+      let lastError: unknown;
+      for (const target of targets) {
+        if (deadline.signal.aborted) break;
+        try {
+          return await runImproveAttempt(
+            sql,
+            ctx,
+            args,
+            target,
+            messages,
+            deadline,
+          );
+        } catch (error) {
+          if (
+            error instanceof ConversationError &&
+            error.code === 'BUDGET_EXCEEDED'
+          ) {
+            throw error;
+          }
+          lastError = error;
+          console.warn(
+            `[improveConversationMessage] target ${target.providerSlug}/${target.modelId} failed:`,
+            logDetail(error),
+          );
+        }
       }
-      throw error;
-    }
-    if (reply.usage !== undefined) await book(reply.usage);
-    else await release();
-    const improved = reply.content.trim();
-    if (improved.length === 0) {
+      if (lastError instanceof ConversationError) throw lastError;
+      console.error(
+        '[improveConversationMessage] model call failed:',
+        lastError,
+      );
       throw new ConversationError(
         'IMPROVE_FAILED',
-        'The model answered with an empty rewrite — try again',
+        deadline.signal.aborted
+          ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
+          : 'The AI provider could not rewrite the message — try again',
         502,
       );
     }
-    return { improvedMessage: improved };
-  } catch (error) {
-    if (error instanceof ConversationError) throw error;
-    console.error('[improveConversationMessage] model call failed:', error);
-    throw new ConversationError(
-      'IMPROVE_FAILED',
-      deadline.signal.aborted
-        ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
-        : 'The AI provider could not rewrite the message — try again',
-      502,
+
+    const preferred: PreferredChatModel | null = await ctx.runQuery(
+      internal.user_preferences.queries.getChatModelInternal,
+      { userId: args.userId, organizationId: args.organizationId },
     );
+    const picked = await resolveDirectModel(
+      ctx,
+      args.organizationId,
+      preferred,
+      args.userId,
+    );
+    if ('missing' in picked) {
+      throw picked.missing === 'model-access'
+        ? new ConversationError(
+            'IMPROVE_NO_MODEL_ACCESS',
+            'None of the models that could rewrite this message is open to you under the organization’s model access rules',
+            403,
+          )
+        : new ConversationError(
+            'IMPROVE_UNAVAILABLE',
+            'No AI provider can rewrite messages in this organization yet — connect one under Settings › AI providers',
+            409,
+          );
+    }
+    try {
+      return await runImproveAttempt(
+        sql,
+        ctx,
+        args,
+        picked.target,
+        messages,
+        deadline,
+      );
+    } catch (error) {
+      if (error instanceof ConversationError) throw error;
+      console.error('[improveConversationMessage] model call failed:', error);
+      throw new ConversationError(
+        'IMPROVE_FAILED',
+        deadline.signal.aborted
+          ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
+          : 'The AI provider could not rewrite the message — try again',
+        502,
+      );
+    }
   } finally {
     clearTimeout(timer);
   }
