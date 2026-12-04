@@ -606,6 +606,20 @@ subject.
   all** `conversations.compose.replyAll`), adjust **To**, **CC**, and **BCC**,
   and send → The queued reply displays the chosen recipients, undoing restores
   them, and once sent the reply delivers to each recipient.
+- [ ] `CONV-F42` · **Visible multi-recipient privacy guardrail in Compose and Reply** —
+  Pick two or more contacts across **To** and **CC** in **New email** (or in
+  **Recipients** above a thread reply) → An amber banner warns that recipients in
+  To/CC can see each other and reply all
+  (`conversations.compose.visibleRecipientsWarning.bannerTitle`) with a **Move all
+  to BCC** button (`conversations.compose.visibleRecipientsWarning.moveToBcc`);
+  clicking **Move all to BCC** places your own sender address in **To**, clears
+  **CC**, moves the recipients into **BCC**, and hides the warning. With 2+
+  visible To/CC recipients remaining, clicking **Send** opens a confirmation
+  dialog listing `To` and `CC` before sending: **Cancel** leaves the draft and
+  attachments intact without sending, **Move all to BCC** rewrites recipients to
+  BCC without sending, and **Send anyway** dispatches the email as addressed.
+  Sending with 1 **To** recipient and 2+ **BCC** recipients shows neither the
+  banner nor the confirmation dialog.
 
 ## Boundary & error tests
 

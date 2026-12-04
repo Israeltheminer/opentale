@@ -605,7 +605,7 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     conversation = conversationFixture('c1');
   });
 
-  it('sends edited To, CC, and BCC recipients and resets after send', async () => {
+  it('confirms visible-recipient guardrail, sends edited To, CC, and BCC recipients, and resets after send', async () => {
     const view = render(
       <ConversationPanel
         selectedConversationId="c1"
@@ -618,8 +618,23 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     await view.user.click(screen.getByRole('button', { name: 'Add CC' }));
     await view.user.click(screen.getByRole('button', { name: 'Add BCC' }));
 
+    expect(screen.getByText('3 visible recipients in To/CC')).toBeVisible();
+
+    let savePromise: Promise<unknown> | undefined;
     await act(async () => {
-      await editor?.onSave?.('<p>Reply</p>', undefined, 'Reply');
+      savePromise = Promise.resolve(
+        editor?.onSave?.('<p>Reply</p>', undefined, 'Reply'),
+      );
+    });
+
+    await screen.findByRole('dialog', {
+      name: /Send to 3 visible recipients/i,
+    });
+    expect(sendMessageViaConnector).not.toHaveBeenCalled();
+
+    await view.user.click(screen.getByRole('button', { name: 'Send anyway' }));
+    await act(async () => {
+      await savePromise;
     });
 
     expect(sendMessageViaConnector).toHaveBeenCalledWith({
@@ -634,6 +649,55 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
 
     // Bar collapses and clears custom recipients once sent.
     expect(screen.queryByTestId('reply-picker-cc')).toBeNull();
+  });
+
+  it('cancels reply guardrail without sending and moves reply recipients to BCC on request', async () => {
+    conversation = {
+      ...conversationFixture('c1'),
+      direction: 'inbound',
+      metadata: { to: [{ address: 'support@test.local' }] },
+    };
+    const view = render(
+      <ConversationPanel
+        selectedConversationId="c1"
+        onSelectedConversationChange={vi.fn()}
+      />,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: 'Edit' }));
+    await view.user.click(screen.getByRole('button', { name: 'Add To' }));
+
+    let saveResult: unknown;
+    let savePromise: Promise<unknown> | undefined;
+    await act(async () => {
+      savePromise = Promise.resolve(
+        editor?.onSave?.('<p>Reply</p>', undefined, 'Reply'),
+      );
+    });
+
+    const dialog = await screen.findByRole('dialog', {
+      name: /Send to 2 visible recipients/i,
+    });
+    await view.user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      saveResult = await savePromise;
+    });
+
+    expect(saveResult).toBe(false);
+    expect(sendMessageViaConnector).not.toHaveBeenCalled();
+    expect(dialog).not.toBeInTheDocument();
+
+    await view.user.click(
+      screen.getByRole('button', { name: 'Move all to BCC' }),
+    );
+    expect(screen.getByTestId('reply-picker-to')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['support@test.local']),
+    );
+    expect(screen.getByTestId('reply-picker-bcc')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['carla@ext.test', 'to-extra@ext.test']),
+    );
   });
 
   it('restores To, CC, and BCC when undoing a queued multi-recipient reply', async () => {
