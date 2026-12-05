@@ -89,6 +89,16 @@ compose:
       est irréversible.
   sent: E-mail envoyé
   sending: Envoi en cours… Le brouillon est verrouillé jusqu'à la fin de l'envoi.
+  visibleRecipientsWarning:
+    bannerTitle: '{count} destinataires visibles en À/Cc'
+    bannerDescription: Tous les destinataires en À et Cc peuvent voir les adresses des autres et répondre à tous. Déplace-les en Cci pour masquer leurs adresses.
+    moveToBcc: Tout déplacer en Cci
+    dialogTitle: Envoyer à {count} destinataires visibles ?
+    dialogDescription: Tous les destinataires en À et Cc verront l'adresse des autres et pourront répondre à tout le groupe. Utilise Cci s'ils ne doivent pas se voir.
+    cancel: Annuler
+    sendAnyway: Envoyer quand même
+    moreCount: '+{count} autres'
+    bccHidden: '{count, plural, one {# destinataire masqué} other {# destinataires masqués}}'
 updating: Mise à jour des conversations...
 bulk:
   progress: 'Mise à jour des conversations... {settled} sur {total}'
@@ -175,6 +185,11 @@ editor:
   replyImproved: Réponse améliorée
   attachFile: Joindre un fichier
   send: Envoyer le message
+  staffCommands:
+    menuLabel: Commandes d'équipe
+    csatLabel: Insérer le sondage CSAT
+    csatDescription: "Ajoute l'invite d'évaluation Activ CSAT ([[activ:csat]])"
+    csatTooltip: "Insérer l'invite /csat"
 attachment:
   download: Télécharger
   preview: Aperçu

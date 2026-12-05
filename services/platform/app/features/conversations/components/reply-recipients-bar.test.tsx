@@ -136,7 +136,54 @@ describe('ReplyRecipientsBar', () => {
     await user.click(screen.getByRole('button', { name: 'Add BCC' }));
     expect(onBccChange).toHaveBeenCalledWith(['bcc-added@example.com']);
 
+    await checkAccessibility(container);
+
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(onExpandedChange).toHaveBeenCalledWith(false);
+  });
+
+  it('shows the visible-recipient warning banner for 2+ To/CC recipients and hides it for BCC-only additions', async () => {
+    const onMoveToBcc = vi.fn();
+    const view = render(
+      <ReplyRecipientsBar
+        organizationId="org-1"
+        to={['alice@example.com']}
+        cc={[]}
+        bcc={['b1@example.com', 'b2@example.com']}
+        onToChange={vi.fn()}
+        onCcChange={vi.fn()}
+        onBccChange={vi.fn()}
+        onMoveToBcc={onMoveToBcc}
+        replyAllAddresses={[]}
+        expanded={false}
+        onExpandedChange={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByText(/visible recipients in To\/CC/i),
+    ).not.toBeInTheDocument();
+
+    view.rerender(
+      <ReplyRecipientsBar
+        organizationId="org-1"
+        to={['alice@example.com']}
+        cc={['carol@example.com']}
+        bcc={['b1@example.com', 'b2@example.com']}
+        onToChange={vi.fn()}
+        onCcChange={vi.fn()}
+        onBccChange={vi.fn()}
+        onMoveToBcc={onMoveToBcc}
+        replyAllAddresses={[]}
+        expanded={false}
+        onExpandedChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('2 visible recipients in To/CC')).toBeVisible();
+    await view.user.click(
+      screen.getByRole('button', { name: 'Move all to BCC' }),
+    );
+    expect(onMoveToBcc).toHaveBeenCalledTimes(1);
   });
 });

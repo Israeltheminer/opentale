@@ -5,7 +5,9 @@ import { EmptyReplyError } from '../../core/automations_builder/chat_wire';
 
 const mocks = vi.hoisted(() => ({
   resolveDirectModel: vi.fn(),
+  runQuery: vi.fn(),
   modelCall: vi.fn(),
+  createBuilderModel: vi.fn(),
   openTokenCall: vi.fn(),
   settleTokenCall: vi.fn(async () => 'settled'),
   releaseDirectCall: vi.fn(async () => undefined),
@@ -16,10 +18,13 @@ vi.mock('../../core/chat/generate_title', async (importOriginal) => ({
   resolveDirectModel: mocks.resolveDirectModel,
 }));
 vi.mock('../../core/automations_builder/model_call', () => ({
-  createBuilderModel: () => mocks.modelCall,
+  createBuilderModel: (...args: unknown[]) => {
+    mocks.createBuilderModel(...args);
+    return mocks.modelCall;
+  },
 }));
 vi.mock('../../lib/ctx-shim.ts', () => ({
-  createCtxShim: () => ({ runQuery: async () => null }),
+  createCtxShim: () => ({ runQuery: mocks.runQuery }),
 }));
 vi.mock('../governance/direct-calls.ts', () => ({
   openTokenCall: mocks.openTokenCall,
@@ -80,6 +85,9 @@ describe('improveConversationMessage and the writer’s limits', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.IMPROVE_MODEL_ID;
+    delete process.env.IMPROVE_FALLBACK_MODEL_ID;
+    mocks.runQuery.mockResolvedValue(null);
     mocks.resolveDirectModel.mockResolvedValue({
       target: { providerSlug: 'openai', modelId: 'gpt-5-mini' },
     });
@@ -167,5 +175,101 @@ describe('improveConversationMessage and the writer’s limits', () => {
       LEASE,
       expect.objectContaining({ inputTokens: 300, outputTokens: 1_500 }),
     );
+  });
+
+  it('prefers OpenRouter Gemma free primary when an active OpenRouter credential exists', async () => {
+    mocks.runQuery.mockResolvedValueOnce({
+      status: 'active',
+      authMethod: 'env',
+    });
+
+    await expect(improveConversationMessage(SQL, ARGS)).resolves.toEqual({
+      improvedMessage: 'Hello, and thank you for writing.',
+    });
+
+    expect(mocks.resolveDirectModel).not.toHaveBeenCalled();
+    expect(mocks.createBuilderModel).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        target: {
+          providerSlug: 'openrouter',
+          modelId: 'google/gemma-4-26b-a4b-it:free',
+        },
+      }),
+    );
+    expect(mocks.openTokenCall).toHaveBeenCalledWith(
+      SQL,
+      expect.objectContaining({
+        provider: 'openrouter',
+        model: 'google/gemma-4-26b-a4b-it:free',
+      }),
+    );
+    expect(mocks.settleTokenCall).toHaveBeenCalledWith(
+      SQL,
+      LEASE,
+      expect.objectContaining({
+        provider: 'openrouter',
+        model: 'google/gemma-4-26b-a4b-it:free',
+        inputTokens: 300,
+        outputTokens: 12,
+      }),
+    );
+  });
+
+  it('falls back sequentially from primary OpenRouter model to paid fallback and releases failed lease', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const leasePrimary = { sessionId: 'direct-call:improve', execId: 'e1' };
+    const leaseFallback = { sessionId: 'direct-call:improve', execId: 'e2' };
+    process.env.IMPROVE_MODEL_ID = 'google/gemma-4-26b-a4b-it:free';
+    process.env.IMPROVE_FALLBACK_MODEL_ID = 'google/gemma-4-26b-a4b-it';
+
+    mocks.runQuery.mockResolvedValueOnce({
+      status: 'active',
+      authMethod: 'api-key',
+    });
+    mocks.openTokenCall
+      .mockResolvedValueOnce({ allowed: true, lease: leasePrimary })
+      .mockResolvedValueOnce({ allowed: true, lease: leaseFallback });
+    mocks.modelCall
+      .mockRejectedValueOnce(new Error('rate limited 429'))
+      .mockResolvedValueOnce({
+        content: 'Polite fallback rewrite.',
+        usage: { prompt: 250, completion: 18 },
+      });
+
+    await expect(improveConversationMessage(SQL, ARGS)).resolves.toEqual({
+      improvedMessage: 'Polite fallback rewrite.',
+    });
+
+    expect(mocks.releaseDirectCall).toHaveBeenCalledWith(SQL, leasePrimary);
+    expect(mocks.settleTokenCall).toHaveBeenCalledTimes(1);
+    expect(mocks.settleTokenCall).toHaveBeenCalledWith(
+      SQL,
+      leaseFallback,
+      expect.objectContaining({
+        provider: 'openrouter',
+        model: 'google/gemma-4-26b-a4b-it',
+        inputTokens: 250,
+        outputTokens: 18,
+      }),
+    );
+  });
+
+  it('stops immediately on BUDGET_EXCEEDED without calling OpenRouter fallback', async () => {
+    mocks.runQuery.mockResolvedValueOnce({
+      status: 'active',
+      authMethod: 'env',
+    });
+    mocks.openTokenCall.mockResolvedValueOnce({
+      allowed: false,
+      reason: 'Budget limit reached',
+    });
+
+    await expect(improveConversationMessage(SQL, ARGS)).rejects.toMatchObject({
+      code: 'BUDGET_EXCEEDED',
+      status: 429,
+    });
+    expect(mocks.openTokenCall).toHaveBeenCalledTimes(1);
+    expect(mocks.modelCall).not.toHaveBeenCalled();
   });
 });

@@ -9,6 +9,7 @@ import { useT } from '@/lib/i18n/client';
 import { normalizeRecipientList } from '@/lib/shared/conversations/recipients';
 
 import { ContactRecipientPicker } from './contact-recipient-picker';
+import { VisibleRecipientsBanner } from './visible-recipients-guard';
 
 export interface ReplyRecipientsBarProps {
   organizationId: string;
@@ -18,6 +19,7 @@ export interface ReplyRecipientsBarProps {
   onToChange: (next: string[]) => void;
   onCcChange: (next: string[]) => void;
   onBccChange: (next: string[]) => void;
+  onMoveToBcc?: () => void;
   /** Additional thread participants (To/CC) not already in `to` or the org mailbox. */
   replyAllAddresses: ReadonlyArray<string>;
   expanded: boolean;
@@ -39,6 +41,7 @@ export function ReplyRecipientsBar({
   onToChange,
   onCcChange,
   onBccChange,
+  onMoveToBcc,
   replyAllAddresses,
   expanded,
   onExpandedChange,
@@ -66,58 +69,67 @@ export function ReplyRecipientsBar({
 
   if (!expanded) {
     return (
-      <Row
-        align="center"
-        justify="between"
-        gap={2}
-        className="flex-wrap px-1 text-xs"
-      >
-        <Row align="center" gap={2} className="min-w-0 flex-1 flex-wrap">
-          {to.length > 0 && (
-            <Text variant="muted" className="truncate text-xs">
-              <span className="font-medium">{t('message.toLabel')}</span>{' '}
-              {to.join(', ')}
-            </Text>
-          )}
-          {cc.length > 0 && (
-            <Text variant="muted" className="truncate text-xs">
-              <span className="font-medium">{t('message.ccLabel')}</span>{' '}
-              {cc.join(', ')}
-            </Text>
-          )}
-          {bcc.length > 0 && (
-            <Text variant="muted" className="truncate text-xs">
-              <span className="font-medium">{t('message.bccLabel')}</span>{' '}
-              {bcc.join(', ')}
-            </Text>
-          )}
-        </Row>
-        <Row align="center" gap={1} className="shrink-0">
-          {hasPendingReplyAll && (
+      <Stack gap={2}>
+        <Row
+          align="center"
+          justify="between"
+          gap={2}
+          className="flex-wrap px-1 text-xs"
+        >
+          <Row align="center" gap={2} className="min-w-0 flex-1 flex-wrap">
+            {to.length > 0 && (
+              <Text variant="muted" className="truncate text-xs">
+                <span className="font-medium">{t('message.toLabel')}</span>{' '}
+                {to.join(', ')}
+              </Text>
+            )}
+            {cc.length > 0 && (
+              <Text variant="muted" className="truncate text-xs">
+                <span className="font-medium">{t('message.ccLabel')}</span>{' '}
+                {cc.join(', ')}
+              </Text>
+            )}
+            {bcc.length > 0 && (
+              <Text variant="muted" className="truncate text-xs">
+                <span className="font-medium">{t('message.bccLabel')}</span>{' '}
+                {bcc.join(', ')}
+              </Text>
+            )}
+          </Row>
+          <Row align="center" gap={1} className="shrink-0">
+            {hasPendingReplyAll && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
+                disabled={disabled}
+                onClick={handleReplyAll}
+              >
+                {t('compose.replyAll')}
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
               disabled={disabled}
-              onClick={handleReplyAll}
+              aria-expanded={false}
+              onClick={() => onExpandedChange(true)}
             >
-              {t('compose.replyAll')}
+              {t('compose.editRecipients')}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
-            disabled={disabled}
-            aria-expanded={false}
-            onClick={() => onExpandedChange(true)}
-          >
-            {t('compose.editRecipients')}
-          </Button>
+          </Row>
         </Row>
-      </Row>
+        <VisibleRecipientsBanner
+          to={to}
+          cc={cc}
+          onMoveToBcc={onMoveToBcc}
+          disabled={disabled}
+          compact
+        />
+      </Stack>
     );
   }
 
@@ -169,6 +181,14 @@ export function ReplyRecipientsBar({
         emails={bcc}
         onEmailsChange={onBccChange}
         disabled={disabled}
+      />
+
+      <VisibleRecipientsBanner
+        to={to}
+        cc={cc}
+        onMoveToBcc={onMoveToBcc}
+        disabled={disabled}
+        compact
       />
     </Stack>
   );
