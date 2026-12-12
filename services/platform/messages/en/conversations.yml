@@ -37,11 +37,8 @@ compose:
   to: To
   toPlaceholder: Select or enter recipients
   cc: CC
-  bcc: BCC
   ccPlaceholder: Add CC recipients
-  bccPlaceholder: Add BCC recipients
   showCc: Add CC recipients
-  showBcc: Add BCC recipients
   searchRecipients: Search contacts or enter email
   useEmail: 'Use "{email}"'
   removeRecipient: 'Remove {recipient}'
@@ -87,14 +84,12 @@ compose:
   sending: Sending… The draft is locked until the send finishes.
   visibleRecipientsWarning:
     bannerTitle: '{count} visible recipients in To/CC'
-    bannerDescription: Every recipient in To and CC can see each other’s email address and reply all. Move them to BCC to keep recipients hidden.
-    moveToBcc: Move all to BCC
+    bannerDescription: Every recipient in To and CC can see each other’s email address and reply all. Additional addresses in To are sent hidden from other recipients.
     dialogTitle: Send to {count} visible recipients?
-    dialogDescription: Every recipient in To and CC will see each other’s email address and can reply all to the entire group. Use BCC if recipients should not see one another.
+    dialogDescription: Every recipient in To and CC will see each other’s email address and can reply all to the entire group. Additional addresses in To stay hidden from other recipients.
     cancel: Cancel
     sendAnyway: Send anyway
     moreCount: '+{count} more'
-    bccHidden: '{count, plural, one {# hidden recipient} other {# hidden recipients}}'
 updating: Updating conversations...
 bulk:
   progress: 'Updating conversations... {settled} of {total}'

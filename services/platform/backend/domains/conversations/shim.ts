@@ -17,6 +17,7 @@ import {
 } from '../contacts/service.ts';
 import { putOrgBlobBytes, registerUploadedBytes } from '../files/service.ts';
 import { markRagQueued } from '../knowledge/service.ts';
+import { resolveConversationCreateStatus } from './blocked-senders.ts';
 import { applyConversationRouting } from './routing.ts';
 import {
   addMessageToConversation,
@@ -231,7 +232,23 @@ export function conversationShimHandlers(
       const { initialMessage, ...conversationArgs } = args;
       try {
         return await sql.begin(async (tx) => {
-          const conversationId = await createConversation(tx, conversationArgs);
+          // Resolve status once so a blocked From creates as spam and routing
+          // sees the same status createConversation writes.
+          const status = await resolveConversationCreateStatus(tx, {
+            organizationId: args.organizationId,
+            ...(args.status !== undefined ? { status: args.status } : {}),
+            ...(args.direction !== undefined
+              ? { direction: args.direction }
+              : {}),
+            ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+            ...(args.contactId !== undefined
+              ? { contactId: args.contactId }
+              : {}),
+          });
+          const conversationId = await createConversation(tx, {
+            ...conversationArgs,
+            status,
+          });
           const { messageId } = await addMessageToConversation(tx, {
             conversationId,
             organizationId: args.organizationId,
@@ -278,7 +295,7 @@ export function conversationShimHandlers(
                 id: conversationId,
                 organizationId: args.organizationId,
                 subject: args.subject ?? null,
-                status: args.status ?? 'open',
+                status,
                 channel: args.channel ?? null,
                 connectorName:
                   initialMessage.connectorName ?? args.connectorName ?? null,

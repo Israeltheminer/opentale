@@ -225,6 +225,23 @@ describe('createConversationFromEmail — whose mail it is [CONV-R7]', () => {
     });
   });
 
+  it('omits status so create can default a blocked From to spam [CONV-R15]', async () => {
+    const { ctx, mutations } = recordingCtx();
+    await createConversationFromEmail(ctx, {
+      organizationId: ORG,
+      emails: [
+        makeEmail('in@ext.test', '2026-07-01T09:00:00.000Z', {
+          from: [CARLA],
+          to: [DESK],
+        }),
+      ],
+      accountEmail: ACCOUNT,
+    });
+    const created = mutations.find(isCreateConversationArgs);
+    expect(created).toBeDefined();
+    expect(created).not.toHaveProperty('status');
+  });
+
   it("opens the mailbox's own mail as outbound, with its recipient as the contact", async () => {
     const { ctx, mutations } = recordingCtx();
     await createConversationFromEmail(ctx, {

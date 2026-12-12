@@ -15,12 +15,22 @@ type InsertCapture = {
   values: unknown[];
 };
 
-function fakeTx(capture: InsertCapture[]): TransactionSql {
+function fakeTx(
+  capture: InsertCapture[],
+  opts: { blocked?: string[] } = {},
+): TransactionSql {
+  const blocked = new Set(
+    (opts.blocked ?? []).map((e) => e.trim().toLowerCase()),
+  );
   const tag = (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join('?');
     if (query.includes('INSERT INTO app.conversations')) {
       capture.push({ query, values });
       return Promise.resolve([{ id: 'conv_test' }]);
+    }
+    if (query.includes('FROM app.conversation_blocked_senders')) {
+      const email = typeof values[1] === 'string' ? values[1] : '';
+      return Promise.resolve(blocked.has(email) ? [{ email }] : []);
     }
     return Promise.resolve([]);
   };
@@ -75,5 +85,35 @@ describe('createConversation', () => {
       'user_1',
       null,
     ]);
+  });
+
+  test('omitted status becomes spam when the inbound From is blocked [CONV-R15]', async () => {
+    const capture: InsertCapture[] = [];
+    await createConversation(
+      fakeTx(capture, { blocked: ['junk@spam.example'] }),
+      {
+        organizationId: 'org_1',
+        direction: 'inbound',
+        channel: 'email',
+        metadata: { from: [{ address: 'Junk@Spam.Example' }] },
+        subject: 'Buy now',
+      },
+    );
+    // VALUES: org, contact, assignee_user, assignee_team, external, subject, status
+    expect(capture[0]?.values[6]).toBe('spam');
+  });
+
+  test('explicit open wins over a blocked From', async () => {
+    const capture: InsertCapture[] = [];
+    await createConversation(
+      fakeTx(capture, { blocked: ['junk@spam.example'] }),
+      {
+        organizationId: 'org_1',
+        direction: 'inbound',
+        status: 'open',
+        metadata: { from: [{ address: 'junk@spam.example' }] },
+      },
+    );
+    expect(capture[0]?.values[6]).toBe('open');
   });
 });

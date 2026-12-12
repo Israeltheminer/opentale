@@ -39,11 +39,8 @@ compose:
   to: À
   toPlaceholder: Sélectionner ou saisir des destinataires
   cc: Cc
-  bcc: Cci
   ccPlaceholder: Ajouter des destinataires en Cc
-  bccPlaceholder: Ajouter des destinataires en Cci
   showCc: Ajouter des destinataires en Cc
-  showBcc: Ajouter des destinataires en Cci
   searchRecipients: Rechercher un contact ou saisir un e-mail
   useEmail: 'Utiliser « {email} »'
   removeRecipient: 'Retirer {recipient}'
@@ -91,14 +88,12 @@ compose:
   sending: Envoi en cours… Le brouillon est verrouillé jusqu'à la fin de l'envoi.
   visibleRecipientsWarning:
     bannerTitle: '{count} destinataires visibles en À/Cc'
-    bannerDescription: Tous les destinataires en À et Cc peuvent voir les adresses des autres et répondre à tous. Déplace-les en Cci pour masquer leurs adresses.
-    moveToBcc: Tout déplacer en Cci
+    bannerDescription: Tous les destinataires en À et Cc peuvent voir les adresses des autres et répondre à tous. Les adresses supplémentaires en À restent masquées aux autres destinataires.
     dialogTitle: Envoyer à {count} destinataires visibles ?
-    dialogDescription: Tous les destinataires en À et Cc verront l'adresse des autres et pourront répondre à tout le groupe. Utilise Cci s'ils ne doivent pas se voir.
+    dialogDescription: Tous les destinataires en À et Cc verront l'adresse des autres et pourront répondre à tout le groupe. Les adresses supplémentaires en À restent masquées aux autres destinataires.
     cancel: Annuler
     sendAnyway: Envoyer quand même
     moreCount: '+{count} autres'
-    bccHidden: '{count, plural, one {# destinataire masqué} other {# destinataires masqués}}'
 updating: Mise à jour des conversations...
 bulk:
   progress: 'Mise à jour des conversations... {settled} sur {total}'

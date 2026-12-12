@@ -15,11 +15,8 @@ export interface ReplyRecipientsBarProps {
   organizationId: string;
   to: ReadonlyArray<string>;
   cc: ReadonlyArray<string>;
-  bcc: ReadonlyArray<string>;
   onToChange: (next: string[]) => void;
   onCcChange: (next: string[]) => void;
-  onBccChange: (next: string[]) => void;
-  onMoveToBcc?: () => void;
   /** Additional thread participants (To/CC) not already in `to` or the org mailbox. */
   replyAllAddresses: ReadonlyArray<string>;
   expanded: boolean;
@@ -30,18 +27,16 @@ export interface ReplyRecipientsBarProps {
 /**
  * Compact recipient strip above the reply composer. Stays a single summary
  * line by default (with quick **Reply all** and **Edit** triggers) and expands
- * into To / CC / BCC {@link ContactRecipientPicker} fields on demand so
- * 1:1 replies keep their minimal footprint.
+ * into To / CC {@link ContactRecipientPicker} fields on demand so 1:1 replies
+ * keep their minimal footprint. Extra To addresses become Bcc on send; there
+ * is no Bcc field.
  */
 export function ReplyRecipientsBar({
   organizationId,
   to,
   cc,
-  bcc,
   onToChange,
   onCcChange,
-  onBccChange,
-  onMoveToBcc,
   replyAllAddresses,
   expanded,
   onExpandedChange,
@@ -89,12 +84,6 @@ export function ReplyRecipientsBar({
                 {cc.join(', ')}
               </Text>
             )}
-            {bcc.length > 0 && (
-              <Text variant="muted" className="truncate text-xs">
-                <span className="font-medium">{t('message.bccLabel')}</span>{' '}
-                {bcc.join(', ')}
-              </Text>
-            )}
           </Row>
           <Row align="center" gap={1} className="shrink-0">
             {hasPendingReplyAll && (
@@ -122,13 +111,7 @@ export function ReplyRecipientsBar({
             </Button>
           </Row>
         </Row>
-        <VisibleRecipientsBanner
-          to={to}
-          cc={cc}
-          onMoveToBcc={onMoveToBcc}
-          disabled={disabled}
-          compact
-        />
+        <VisibleRecipientsBanner to={to} cc={cc} compact />
       </Stack>
     );
   }
@@ -174,22 +157,7 @@ export function ReplyRecipientsBar({
         disabled={disabled}
       />
 
-      <ContactRecipientPicker
-        organizationId={organizationId}
-        label={t('compose.bcc')}
-        placeholder={t('compose.bccPlaceholder')}
-        emails={bcc}
-        onEmailsChange={onBccChange}
-        disabled={disabled}
-      />
-
-      <VisibleRecipientsBanner
-        to={to}
-        cc={cc}
-        onMoveToBcc={onMoveToBcc}
-        disabled={disabled}
-        compact
-      />
+      <VisibleRecipientsBanner to={to} cc={cc} compact />
     </Stack>
   );
 }

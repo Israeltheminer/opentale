@@ -1,6 +1,6 @@
 # Inbox (org-level conversations)
 
-> **Prefix** `CONV-` · **Reset** none · **Cost** 64 boxes
+> **Prefix** `CONV-` · **Reset** none · **Cost** 65 boxes
 
 Exercise the org-level **Inbox** — the customer conversations of
 `/dashboard/{org}/conversations` (user-visible name: **Inbox**,
@@ -594,32 +594,39 @@ subject.
   **Preview** on the first image opens that picture in the image preview, and
   the next control moves to the second image. A chip that reads **No longer
   available** (`conversations.attachment.unavailable`) shows neither control.
-- [ ] `CONV-F41` · **Send and reply to multiple To, CC, and BCC recipients** —
-  In **New email**, pick two contacts or direct email addresses in **To**
-  (`conversations.compose.to`), reveal **CC** (`conversations.compose.cc`) and
-  **BCC** (`conversations.compose.bcc`) via their toggles, add a recipient to
-  each, and send → The created thread's message bubble lists `To:`, `CC:`, and
-  `BCC:` (`conversations.message.toLabel`, `conversations.message.ccLabel`,
-  `conversations.message.bccLabel`), and all recipients receive the email
-  (with BCC hidden from To/CC headers). In an open email thread, click **Edit**
-  (`conversations.compose.editRecipients`) above the reply composer (or **Reply
-  all** `conversations.compose.replyAll`), adjust **To**, **CC**, and **BCC**,
-  and send → The queued reply displays the chosen recipients, undoing restores
-  them, and once sent the reply delivers to each recipient.
+- [ ] `CONV-F41` · **Send and reply to multiple To and CC recipients** —
+  In **New email**, there is no **BCC** field. Put two addresses in **To**
+  (`conversations.compose.to`), reveal **CC** (`conversations.compose.cc`) via
+  its toggle, add one CC recipient, and send → The created thread's message
+  bubble lists one `To:` (the first address), `CC:`, and `BCC:` for the extra
+  To (`conversations.message.toLabel` / `ccLabel` / `bccLabel`); all recipients
+  receive the email, with extra To hidden from To/CC headers. In an open email
+  thread, click **Edit** (`conversations.compose.editRecipients`) above the
+  reply composer (or **Reply all** `conversations.compose.replyAll`), adjust
+  **To** and **CC**, and send → The queued reply shows the wire recipients;
+  undoing folds any wire Bcc back into **To** for editing; once sent, each
+  recipient receives the mail.
 - [ ] `CONV-F42` · **Visible multi-recipient privacy guardrail in Compose and Reply** —
-  Pick two or more contacts across **To** and **CC** in **New email** (or in
-  **Recipients** above a thread reply) → An amber banner warns that recipients in
-  To/CC can see each other and reply all
-  (`conversations.compose.visibleRecipientsWarning.bannerTitle`) with a **Move all
-  to BCC** button (`conversations.compose.visibleRecipientsWarning.moveToBcc`);
-  clicking **Move all to BCC** places your own sender address in **To**, clears
-  **CC**, moves the recipients into **BCC**, and hides the warning. With 2+
-  visible To/CC recipients remaining, clicking **Send** opens a confirmation
-  dialog listing `To` and `CC` before sending: **Cancel** leaves the draft and
-  attachments intact without sending, **Move all to BCC** rewrites recipients to
-  BCC without sending, and **Send anyway** dispatches the email as addressed.
-  Sending with 1 **To** recipient and 2+ **BCC** recipients shows neither the
-  banner nor the confirmation dialog.
+  Put two or more addresses that remain **wire-visible** (first **To** plus
+  **CC**) in **New email** or **Recipients** above a reply → An amber banner
+  warns that those recipients can see each other and reply all
+  (`conversations.compose.visibleRecipientsWarning.bannerTitle`); there is no
+  **Move all to BCC** control. Extra addresses in **To** alone do not show the
+  banner (they become Bcc on send). With 2+ wire-visible recipients, **Send**
+  opens a confirmation listing the visible To and CC: **Cancel** leaves the
+  draft intact, **Send anyway** dispatches. Sending with one To and several
+  extra To (no CC) shows neither the banner nor the dialog.
+- [ ] `CONV-F43` · **Mark as spam blocks the From for later new threads** —
+  With a synced inbound conversation from `spam-sender@example.com`, **Mark
+  as spam** (`conversations.header.markAsSpam` or bulk **Mark as spam**) →
+  The row moves to **Spam**. Seed (or sync) a *new* inbound message from the
+  same address with a fresh Message-ID and no `In-Reply-To` / `References` to
+  the first thread → It lands under **Spam**, not **Open**. **Reopen** the
+  first conversation → A further new thread from that address lands under
+  **Open**. A new thread from a different From stays open throughout. A reply
+  that references the spam conversation stays on that conversation (does not
+  open a second row). Existing open threads from the blocked sender are left
+  open (no retroactive sweep).
 
 ## Boundary & error tests
 

@@ -7,6 +7,7 @@ import {
   isValidRecipientEmail,
   MAX_RECIPIENTS_PER_FIELD,
   normalizeRecipientList,
+  splitToAsBcc,
 } from '../../../lib/shared/conversations/recipients.ts';
 import { inboundRecipientAddress } from '../../../lib/shared/conversations/reply-from.ts';
 import {
@@ -306,9 +307,16 @@ async function sendMessageViaConnectorInTx(
     conversationExternalMessageId: conversation.externalMessageId ?? undefined,
   });
 
-  const to = normalizeRecipientList(args.to);
-  const cc = args.cc?.length ? normalizeRecipientList(args.cc) : undefined;
-  const bcc = args.bcc?.length ? normalizeRecipientList(args.bcc) : undefined;
+  // Extra To addresses become Bcc on the wire (composer has no Bcc field).
+  // Retry of already-split mail is a no-op: `to` is already length 1.
+  const split = splitToAsBcc({
+    to: args.to,
+    ...(args.cc !== undefined ? { cc: args.cc } : {}),
+    ...(args.bcc !== undefined ? { bcc: args.bcc } : {}),
+  });
+  const to = split.to;
+  const cc = split.cc.length > 0 ? split.cc : undefined;
+  const bcc = split.bcc.length > 0 ? split.bcc : undefined;
 
   const now = Date.now();
   const attachmentsMeta = args.attachments?.length

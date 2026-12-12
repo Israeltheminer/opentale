@@ -41,6 +41,42 @@ export function normalizeRecipientList(
 }
 
 /**
+ * Composer To may hold several addresses; the wire keeps only the first as
+ * To and moves every further To into Bcc so recipients cannot see each other.
+ * Cc is unchanged. Explicit `bcc` (automations, retry of already-split mail)
+ * is merged into Bcc. Deduplicated case-insensitively; first-seen casing wins.
+ */
+export function splitToAsBcc(args: {
+  to?: readonly string[];
+  cc?: readonly string[];
+  bcc?: readonly string[];
+}): { to: string[]; cc: string[]; bcc: string[] } {
+  const toList = normalizeRecipientList(args.to);
+  const cc = normalizeRecipientList(args.cc);
+  const existingBcc = normalizeRecipientList(args.bcc);
+  if (toList.length === 0) {
+    return { to: [], cc, bcc: existingBcc };
+  }
+  const [first, ...extras] = toList;
+  // first is defined: toList.length > 0
+  const to = [first as string];
+  const bcc = normalizeRecipientList([...extras, ...existingBcc]);
+  return { to, cc, bcc };
+}
+
+/**
+ * Addresses that remain visible on the wire after {@link splitToAsBcc}: the
+ * first To plus every Cc. Extra To addresses become Bcc and are not listed.
+ */
+export function visibleWireRecipients(
+  to: ReadonlyArray<string>,
+  cc: ReadonlyArray<string>,
+): string[] {
+  const { to: wireTo, cc: wireCc } = splitToAsBcc({ to, cc });
+  return normalizeRecipientList([...wireTo, ...wireCc]);
+}
+
+/**
  * Extract normalized recipient addresses from either an outbound `string[]` or
  * a synced email envelope's `Array<{ name?: string; address?: string }>`.
  */

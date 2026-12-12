@@ -5,6 +5,8 @@ import {
   isValidRecipientEmail,
   MAX_RECIPIENTS_PER_FIELD,
   normalizeRecipientList,
+  splitToAsBcc,
+  visibleWireRecipients,
 } from './recipients';
 
 describe('isValidRecipientEmail', () => {
@@ -57,6 +59,58 @@ describe('normalizeRecipientList', () => {
 
   it('exposes the per-field recipient cap', () => {
     expect(MAX_RECIPIENTS_PER_FIELD).toBe(50);
+  });
+});
+
+describe('splitToAsBcc', () => {
+  it('keeps the first To and moves further To addresses into Bcc', () => {
+    expect(
+      splitToAsBcc({
+        to: ['a@ex.com', 'b@ex.com', 'c@ex.com'],
+        cc: ['cc@ex.com'],
+      }),
+    ).toEqual({
+      to: ['a@ex.com'],
+      cc: ['cc@ex.com'],
+      bcc: ['b@ex.com', 'c@ex.com'],
+    });
+  });
+
+  it('merges an existing Bcc and deduplicates against moved To', () => {
+    expect(
+      splitToAsBcc({
+        to: ['A@ex.com', 'b@ex.com'],
+        bcc: ['B@ex.com', 'd@ex.com'],
+      }),
+    ).toEqual({
+      to: ['A@ex.com'],
+      cc: [],
+      bcc: ['b@ex.com', 'd@ex.com'],
+    });
+  });
+
+  it('is a no-op when To already has a single address', () => {
+    expect(
+      splitToAsBcc({
+        to: ['a@ex.com'],
+        bcc: ['hidden@ex.com'],
+      }),
+    ).toEqual({
+      to: ['a@ex.com'],
+      cc: [],
+      bcc: ['hidden@ex.com'],
+    });
+  });
+});
+
+describe('visibleWireRecipients', () => {
+  it('lists only the first To plus Cc (extra To become Bcc)', () => {
+    expect(
+      visibleWireRecipients(
+        ['a@ex.com', 'b@ex.com'],
+        ['cc@ex.com', 'a@ex.com'],
+      ),
+    ).toEqual(['a@ex.com', 'cc@ex.com']);
   });
 });
 

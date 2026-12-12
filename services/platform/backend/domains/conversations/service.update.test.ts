@@ -18,7 +18,15 @@ vi.mock('./message-corpus.ts', () => ({
   queueMessageRefRelease: vi.fn(async () => undefined),
   queueSpamVerdictCorpusJobs: vi.fn(async () => undefined),
 }));
+vi.mock('./blocked-senders.ts', () => ({
+  resolveConversationCreateStatus: vi.fn(
+    async (_tx: unknown, args: { status?: string }): Promise<string> =>
+      args.status ?? 'open',
+  ),
+  syncSenderBlockForStatusFlip: vi.fn(async () => undefined),
+}));
 
+import { syncSenderBlockForStatusFlip } from './blocked-senders.ts';
 import { queueSpamVerdictCorpusJobs } from './message-corpus.ts';
 import {
   ConversationError,
@@ -36,7 +44,13 @@ const STORED_METADATA = {
 /** A transaction double: answers the SELECT with `row`, records the UPDATE's
  * parameters (json/unsafe are identity so the metadata object is inspectable). */
 function txDouble(
-  row: { id: string; status?: string | null; metadata: unknown } | null,
+  row: {
+    id: string;
+    status?: string | null;
+    metadata: unknown;
+    contactId?: string | null;
+    direction?: 'inbound' | 'outbound' | null;
+  } | null,
 ) {
   const statements: { text: string; values: unknown[] }[] = [];
   const tag = (
@@ -48,7 +62,17 @@ function txDouble(
       values,
     });
     return Promise.resolve(
-      statements.length === 1 ? (row === null ? [] : [row]) : [],
+      statements.length === 1
+        ? row === null
+          ? []
+          : [
+              {
+                contactId: null,
+                direction: 'inbound' as const,
+                ...row,
+              },
+            ]
+        : [],
     );
   };
   const tx = Object.assign(tag, {
@@ -121,6 +145,50 @@ describe('updateConversation (the PATCH door)', () => {
     expect(metadata).toMatchObject({ unread_count: 2 });
     expect(typeof (metadata as Record<string, unknown>).marked_spam_at).toBe(
       'string',
+    );
+  });
+
+  it('marking spam syncs the sender block; reopening lifts it [CONV-R15]', async () => {
+    vi.mocked(syncSenderBlockForStatusFlip).mockClear();
+    const spamMeta = {
+      ...STORED_METADATA,
+      from: [{ address: 'Junk@Spam.Example' }],
+    };
+    const { tx } = txDouble({
+      id: 'c1',
+      status: 'open',
+      metadata: spamMeta,
+      contactId: 'ct_1',
+      direction: 'inbound',
+    });
+    await updateConversation(tx, ORG, 'c1', { status: 'spam' }, actor);
+    expect(syncSenderBlockForStatusFlip).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        organizationId: ORG,
+        conversationId: 'c1',
+        from: 'open',
+        to: 'spam',
+        contactId: 'ct_1',
+        direction: 'inbound',
+        actorUserId: 'user_admin',
+      }),
+    );
+
+    vi.mocked(syncSenderBlockForStatusFlip).mockClear();
+    const { tx: reopenTx } = txDouble({
+      id: 'c1',
+      status: 'spam',
+      metadata: spamMeta,
+      direction: 'inbound',
+    });
+    await updateConversation(reopenTx, ORG, 'c1', { status: 'open' }, actor);
+    expect(syncSenderBlockForStatusFlip).toHaveBeenCalledWith(
+      reopenTx,
+      expect.objectContaining({
+        from: 'spam',
+        to: 'open',
+      }),
     );
   });
 
@@ -204,9 +272,17 @@ describe('updateConversation (the PATCH door)', () => {
       const text = strings.join('?').replace(/\s+/g, ' ').trim();
       statements.push({ text, values });
       if (
-        text.startsWith('SELECT id, status, metadata FROM app.conversations')
+        text.startsWith('SELECT id, status, metadata') &&
+        text.includes('FROM app.conversations')
       ) {
-        return Promise.resolve([{ id: 'c1', metadata: STORED_METADATA }]);
+        return Promise.resolve([
+          {
+            id: 'c1',
+            metadata: STORED_METADATA,
+            contactId: null,
+            direction: 'inbound',
+          },
+        ]);
       }
       if (text.startsWith('SELECT id FROM app.contacts')) {
         return Promise.resolve(contactRows);

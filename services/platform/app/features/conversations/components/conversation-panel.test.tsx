@@ -599,13 +599,13 @@ describe('ConversationPanel — marking an opened conversation read', () => {
   });
 });
 
-describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () => {
+describe('ConversationPanel — multi-recipient To and CC on reply', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     conversation = conversationFixture('c1');
   });
 
-  it('confirms visible-recipient guardrail, sends edited To, CC, and BCC recipients, and resets after send', async () => {
+  it('confirms visible-recipient guardrail for To+CC, sends without BCC, and resets after send', async () => {
     const view = render(
       <ConversationPanel
         selectedConversationId="c1"
@@ -616,9 +616,12 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     await view.user.click(screen.getByRole('button', { name: 'Edit' }));
     await view.user.click(screen.getByRole('button', { name: 'Add To' }));
     await view.user.click(screen.getByRole('button', { name: 'Add CC' }));
-    await view.user.click(screen.getByRole('button', { name: 'Add BCC' }));
+    expect(
+      screen.queryByRole('button', { name: 'Add BCC' }),
+    ).not.toBeInTheDocument();
 
-    expect(screen.getByText('3 visible recipients in To/CC')).toBeVisible();
+    // First To + Cc = 2 wire-visible; extra To becomes Bcc on the server.
+    expect(screen.getByText('2 visible recipients in To/CC')).toBeVisible();
 
     let savePromise: Promise<unknown> | undefined;
     await act(async () => {
@@ -628,9 +631,12 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     });
 
     await screen.findByRole('dialog', {
-      name: /Send to 3 visible recipients/i,
+      name: /Send to 2 visible recipients/i,
     });
     expect(sendMessageViaConnector).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('button', { name: 'Move all to BCC' }),
+    ).not.toBeInTheDocument();
 
     await view.user.click(screen.getByRole('button', { name: 'Send anyway' }));
     await act(async () => {
@@ -644,14 +650,13 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
       sourceMarkdown: 'Reply',
       to: ['carla@ext.test', 'to-extra@ext.test'],
       cc: ['cc-extra@ext.test'],
-      bcc: ['bcc-extra@ext.test'],
     });
 
     // Bar collapses and clears custom recipients once sent.
     expect(screen.queryByTestId('reply-picker-cc')).toBeNull();
   });
 
-  it('cancels reply guardrail without sending and moves reply recipients to BCC on request', async () => {
+  it('cancels reply guardrail without sending or clearing recipients', async () => {
     conversation = {
       ...conversationFixture('c1'),
       direction: 'inbound',
@@ -665,7 +670,7 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     );
 
     await view.user.click(screen.getByRole('button', { name: 'Edit' }));
-    await view.user.click(screen.getByRole('button', { name: 'Add To' }));
+    await view.user.click(screen.getByRole('button', { name: 'Add CC' }));
 
     let saveResult: unknown;
     let savePromise: Promise<unknown> | undefined;
@@ -686,42 +691,35 @@ describe('ConversationPanel — multi-recipient To, CC, and BCC on reply', () =>
     expect(saveResult).toBe(false);
     expect(sendMessageViaConnector).not.toHaveBeenCalled();
     expect(dialog).not.toBeInTheDocument();
-
-    await view.user.click(
-      screen.getByRole('button', { name: 'Move all to BCC' }),
-    );
     expect(screen.getByTestId('reply-picker-to')).toHaveAttribute(
       'data-emails',
-      JSON.stringify(['support@test.local']),
+      JSON.stringify(['carla@ext.test']),
     );
-    expect(screen.getByTestId('reply-picker-bcc')).toHaveAttribute(
+    expect(screen.getByTestId('reply-picker-cc')).toHaveAttribute(
       'data-emails',
-      JSON.stringify(['carla@ext.test', 'to-extra@ext.test']),
+      JSON.stringify(['cc-extra@ext.test']),
     );
   });
 
-  it('restores To, CC, and BCC when undoing a queued multi-recipient reply', async () => {
+  it('folds wire Bcc back into To when undoing a queued multi-recipient reply', async () => {
     undone = {
       sourceMarkdown: 'Reply draft',
-      to: ['carla@ext.test', 'second@ext.test'],
+      to: ['carla@ext.test'],
       cc: ['cc@ext.test'],
-      bcc: ['bcc@ext.test'],
+      bcc: ['second@ext.test', 'bcc@ext.test'],
     };
     await renderAndUndo();
 
     const toPicker = await screen.findByTestId('reply-picker-to');
     expect(toPicker).toHaveAttribute(
       'data-emails',
-      JSON.stringify(['carla@ext.test', 'second@ext.test']),
+      JSON.stringify(['carla@ext.test', 'second@ext.test', 'bcc@ext.test']),
     );
     expect(screen.getByTestId('reply-picker-cc')).toHaveAttribute(
       'data-emails',
       JSON.stringify(['cc@ext.test']),
     );
-    expect(screen.getByTestId('reply-picker-bcc')).toHaveAttribute(
-      'data-emails',
-      JSON.stringify(['bcc@ext.test']),
-    );
+    expect(screen.queryByTestId('reply-picker-bcc')).toBeNull();
   });
 
   it('hides the email recipient bar for mirrored API conversations', async () => {
