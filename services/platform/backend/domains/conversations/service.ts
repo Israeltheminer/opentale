@@ -23,6 +23,10 @@ import { emitEvent } from '../events/emit.ts';
 import { getFileUrl, statOrgBlob } from '../files/service.ts';
 import { assertNotHeld } from '../legal_holds/service.ts';
 import {
+  resolveConversationCreateStatus,
+  syncSenderBlockForStatusFlip,
+} from './blocked-senders.ts';
+import {
   mailRefsOf,
   queueMessageRefRelease,
   queueSpamVerdictCorpusJobs,
@@ -258,6 +262,15 @@ export async function createConversation(
   args: CreateConversationArgs,
 ): Promise<string> {
   const now = Date.now();
+  // Omitted status: spam when inbound From is on the org block list, else
+  // open. Explicit status (compose, API mirror, a sync that names one) wins.
+  const status = await resolveConversationCreateStatus(tx, {
+    organizationId: args.organizationId,
+    ...(args.status !== undefined ? { status: args.status } : {}),
+    ...(args.direction !== undefined ? { direction: args.direction } : {}),
+    ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+    ...(args.contactId !== undefined ? { contactId: args.contactId } : {}),
+  });
   const inserted = await tx<{ id: string }[]>`
     INSERT INTO app.conversations (
       org_id, contact_id, assignee_user_id, assignee_team_id, external_message_id,
@@ -267,7 +280,7 @@ export async function createConversation(
       ${args.organizationId}, ${args.contactId ?? null},
       ${args.assigneeUserId ?? null}, ${args.assigneeTeamId ?? null},
       ${args.externalMessageId ?? null},
-      ${args.subject ?? null}, ${args.status ?? 'open'},
+      ${args.subject ?? null}, ${status},
       ${args.priority ?? null}, ${args.type ?? null}, ${args.channel ?? null},
       ${args.direction ?? null}, ${args.connectorName ?? null},
       ${args.metadata === undefined ? null : tx.json(toJson(args.metadata))},
@@ -947,9 +960,13 @@ export async function updateConversation(
       id: string;
       status: string | null;
       metadata: Record<string, unknown> | null;
+      contactId: string | null;
+      direction: 'inbound' | 'outbound' | null;
     }[]
   >`
-    SELECT id, status, metadata FROM app.conversations
+    SELECT id, status, metadata,
+      contact_id AS "contactId", direction
+    FROM app.conversations
     WHERE id = ${conversationId} AND org_id = ${organizationId}
     LIMIT 1 FOR UPDATE
   `;
@@ -1003,6 +1020,19 @@ export async function updateConversation(
     await queueSpamVerdictCorpusJobs(tx, organizationId, [
       { conversationId, from: row.status, to: updates.status },
     ]);
+    // Mark as spam also blocks the customer From for later new threads;
+    // leaving spam lifts that block. Same-thread replies stay on this row.
+    await syncSenderBlockForStatusFlip(tx, {
+      organizationId,
+      conversationId,
+      from: row.status,
+      to: updates.status,
+      metadata: nextMetadata ?? row.metadata,
+      direction: row.direction,
+      contactId: updates.contactId ?? row.contactId,
+      actorUserId: actor.userId,
+      now,
+    });
   }
   await emitHintInTx(tx, {
     orgId: organizationId,
@@ -1350,9 +1380,16 @@ export async function bulkSetConversationStatus(
       [];
     for (const conversationId of args.conversationIds) {
       const rows = await tx<
-        { status: string | null; metadata: Record<string, unknown> | null }[]
+        {
+          status: string | null;
+          metadata: Record<string, unknown> | null;
+          contactId: string | null;
+          direction: 'inbound' | 'outbound' | null;
+        }[]
       >`
-        SELECT status, metadata FROM app.conversations
+        SELECT status, metadata,
+          contact_id AS "contactId", direction
+        FROM app.conversations
         WHERE id = ${conversationId} AND org_id = ${args.organizationId}
         LIMIT 1 FOR UPDATE
       `;
@@ -1363,13 +1400,25 @@ export async function bulkSetConversationStatus(
         continue;
       }
       const stamps = statusChangeStamps(target.status, args.actor.userId, now);
+      const nextMetadata = { ...row.metadata, ...stamps };
       await tx`
         UPDATE app.conversations SET
           status = ${target.status}, status_changed_at_ms = ${now},
-          metadata = ${tx.json(toJson({ ...row.metadata, ...stamps }))}
+          metadata = ${tx.json(toJson(nextMetadata))}
         WHERE id = ${conversationId}
       `;
       flips.push({ conversationId, from: row.status, to: target.status });
+      await syncSenderBlockForStatusFlip(tx, {
+        organizationId: args.organizationId,
+        conversationId,
+        from: row.status,
+        to: target.status,
+        metadata: nextMetadata,
+        direction: row.direction,
+        contactId: row.contactId,
+        actorUserId: args.actor.userId,
+        now,
+      });
       result.successCount += 1;
     }
     await queueSpamVerdictCorpusJobs(tx, args.organizationId, flips);

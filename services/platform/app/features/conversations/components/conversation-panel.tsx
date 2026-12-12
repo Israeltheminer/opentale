@@ -31,7 +31,10 @@ import { useDocumentTitle } from '@/app/hooks/use-document-title';
 import { useThrottledScroll } from '@/app/hooks/use-throttled-scroll';
 import { backendErrorFromResponse } from '@/app/lib/backend/adapters';
 import { useT } from '@/lib/i18n/client';
-import { normalizeRecipientList } from '@/lib/shared/conversations/recipients';
+import {
+  normalizeRecipientList,
+  restoreComposerTo,
+} from '@/lib/shared/conversations/recipients';
 import { mailboxSideAddress } from '@/lib/shared/conversations/reply-from';
 import {
   hasReplyRecipient,
@@ -69,7 +72,6 @@ import {
 import { ReplyRecipientsBar } from './reply-recipients-bar';
 import { SuggestedReplyCard } from './suggested-reply-card';
 import {
-  moveVisibleToBcc,
   VISIBLE_RECIPIENTS_GUARD_THRESHOLD,
   VisibleRecipientsGuardDialog,
   type VisibleRecipientsGuardDecision,
@@ -224,7 +226,6 @@ export function ConversationPanel({
   interface ReplyRecipientsDraft {
     to?: string[];
     cc: string[];
-    bcc: string[];
     expanded: boolean;
   }
   const [replyRecipientsById, setReplyRecipientsById] = useState<
@@ -256,23 +257,16 @@ export function ConversationPanel({
     : undefined;
   const effectiveTo = currentReplyDraft?.to ?? defaultReplyTo;
   const effectiveCc = currentReplyDraft?.cc ?? [];
-  const effectiveBcc = currentReplyDraft?.bcc ?? [];
   const recipientsExpanded = currentReplyDraft?.expanded ?? false;
 
-  const replySelfAddress = useMemo(() => {
-    if (!conversation || conversation.channel === 'api') return '';
-    const ourSide = mailboxSideAddress(
-      isRecord(conversation.metadata) ? conversation.metadata : undefined,
-      conversation.direction,
-    );
-    if (ourSide) return ourSide;
-    return channelSourceOf(conversation, mailboxes).mailbox?.fromAddress ?? '';
-  }, [conversation, mailboxes]);
-
-  const replyAllAddresses = useMemo(() => {
-    if (!conversation || conversation.channel === 'api') return [];
+  const { replyAllToAddresses, replyAllAddresses } = useMemo(() => {
+    if (!conversation || conversation.channel === 'api') {
+      return { replyAllToAddresses: [], replyAllAddresses: [] };
+    }
     const latest = conversation.messages[conversation.messages.length - 1];
-    if (!latest) return [];
+    if (!latest) {
+      return { replyAllToAddresses: [], replyAllAddresses: [] };
+    }
     const mailbox = channelSourceOf(conversation, mailboxes).mailbox;
     const ourSide = mailboxSideAddress(
       isRecord(conversation.metadata) ? conversation.metadata : undefined,
@@ -285,10 +279,18 @@ export function ConversationPanel({
         ...(mailbox?.fromAddress ? [mailbox.fromAddress] : []),
       ].map((addr) => addr.trim().toLowerCase()),
     );
-    return normalizeRecipientList([
-      ...(latest.to ?? []),
-      ...(latest.cc ?? []),
-    ]).filter((addr) => !exclude.has(addr.toLowerCase()));
+    const latestLogicalTo = restoreComposerTo({
+      ...(latest.composerTo ? { composerTo: latest.composerTo } : {}),
+      to: latest.to,
+      bcc: latest.isCustomer ? [] : latest.bcc,
+    }).filter((addr) => !exclude.has(addr.toLowerCase()));
+    const extraCc = normalizeRecipientList(latest.cc ?? []).filter(
+      (addr) => !exclude.has(addr.toLowerCase()),
+    );
+    return {
+      replyAllToAddresses: latestLogicalTo,
+      replyAllAddresses: extraCc,
+    };
   }, [conversation, mailboxes, effectiveTo]);
 
   const updateReplyDraft = (
@@ -298,30 +300,11 @@ export function ConversationPanel({
     setReplyRecipientsById((current) => {
       const prev = current[conversationId] ?? {
         cc: [],
-        bcc: [],
         expanded: false,
       };
       return { ...current, [conversationId]: updater(prev) };
     });
   };
-
-  const handleMoveReplyToBcc =
-    conversation && replySelfAddress
-      ? () => {
-          const next = moveVisibleToBcc({
-            to: effectiveTo,
-            cc: effectiveCc,
-            bcc: effectiveBcc,
-            selfAddress: replySelfAddress,
-          });
-          updateReplyDraft(conversation.id, () => ({
-            to: next.to,
-            cc: next.cc,
-            bcc: next.bcc,
-            expanded: true,
-          }));
-        }
-      : undefined;
 
   const { formatDate } = useFormatDate();
 
@@ -416,10 +399,6 @@ export function ConversationPanel({
         },
       );
       if (decision === 'cancel') return false;
-      if (decision === 'move-to-bcc') {
-        handleMoveReplyToBcc?.();
-        return false;
-      }
     }
 
     let uploadedAttachments: StoredAttachment[] | undefined;
@@ -482,11 +461,9 @@ export function ConversationPanel({
       conversationId: conversation._id,
       organizationId: conversation.organizationId,
       content: message,
+      // Extra To become Bcc on the server; composer has no Bcc field.
       ...(isCustomTo ? { to: effectiveTo } : {}),
       ...(!isApiChannel && effectiveCc.length > 0 ? { cc: effectiveCc } : {}),
-      ...(!isApiChannel && effectiveBcc.length > 0
-        ? { bcc: effectiveBcc }
-        : {}),
       ...(sourceMarkdown ? { sourceMarkdown } : {}),
       ...(uploadedAttachments?.length
         ? { attachments: uploadedAttachments }
@@ -524,26 +501,25 @@ export function ConversationPanel({
               },
             }));
           }
+          // Logical To from undo (composerTo, or wire To + Bcc on older rows).
+          const restoredTo = restoreComposerTo({
+            to,
+            bcc,
+          });
           const contactEmailLower = conversation?.contact.email
             ?.trim()
             .toLowerCase();
           const hasCustomTo =
-            to !== undefined &&
-            to.length > 0 &&
-            (to.length > 1 ||
-              to[0]?.trim().toLowerCase() !== contactEmailLower);
-          if (hasCustomTo || (cc && cc.length > 0) || (bcc && bcc.length > 0)) {
+            restoredTo.length > 0 &&
+            (restoredTo.length > 1 ||
+              restoredTo[0]?.trim().toLowerCase() !== contactEmailLower);
+          if (hasCustomTo || (cc && cc.length > 0)) {
             setReplyRecipientsById((current) => ({
               ...current,
               [conversationId]: {
-                ...(to?.length ? { to } : {}),
+                ...(restoredTo.length > 0 ? { to: restoredTo } : {}),
                 cc: cc ?? [],
-                bcc: bcc ?? [],
-                expanded: Boolean(
-                  (cc && cc.length > 0) ||
-                  (bcc && bcc.length > 0) ||
-                  (to && to.length > 1),
-                ),
+                expanded: (cc && cc.length > 0) || restoredTo.length > 1,
               },
             }));
           }
@@ -861,7 +837,6 @@ export function ConversationPanel({
                     organizationId={conversation.organizationId}
                     to={effectiveTo}
                     cc={effectiveCc}
-                    bcc={effectiveBcc}
                     onToChange={(next) =>
                       updateReplyDraft(conversation.id, (prev) => ({
                         ...prev,
@@ -874,13 +849,7 @@ export function ConversationPanel({
                         cc: next,
                       }))
                     }
-                    onBccChange={(next) =>
-                      updateReplyDraft(conversation.id, (prev) => ({
-                        ...prev,
-                        bcc: next,
-                      }))
-                    }
-                    onMoveToBcc={handleMoveReplyToBcc}
+                    replyAllToAddresses={replyAllToAddresses}
                     replyAllAddresses={replyAllAddresses}
                     expanded={recipientsExpanded}
                     onExpandedChange={(expanded) =>
@@ -1091,21 +1060,11 @@ export function ConversationPanel({
           open
           to={effectiveTo}
           cc={effectiveCc}
-          bcc={effectiveBcc}
           onCancel={() => {
             const prompt = replyGuardPrompt;
             setReplyGuardPrompt(null);
             prompt.resolve('cancel');
           }}
-          onMoveToBcc={
-            handleMoveReplyToBcc
-              ? () => {
-                  const prompt = replyGuardPrompt;
-                  setReplyGuardPrompt(null);
-                  prompt.resolve('move-to-bcc');
-                }
-              : undefined
-          }
           onConfirm={() => {
             const prompt = replyGuardPrompt;
             setReplyGuardPrompt(null);

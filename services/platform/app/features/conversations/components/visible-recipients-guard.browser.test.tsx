@@ -9,7 +9,6 @@ import { cleanup, render, screen, waitFor } from '@/tests/utils/render';
 import '@/app/globals.css';
 
 import {
-  moveVisibleToBcc,
   VisibleRecipientsBanner,
   VisibleRecipientsGuardDialog,
 } from './visible-recipients-guard';
@@ -17,36 +16,17 @@ import {
 function GuardrailHarness({
   onDispatched,
 }: {
-  onDispatched: (payload: {
-    to: string[];
-    cc: string[];
-    bcc: string[];
-  }) => void;
+  onDispatched: (payload: { to: string[]; cc: string[] }) => void;
 }) {
-  const [to, setTo] = useState([
-    'candidate1@example.com',
-    'candidate2@example.com',
-  ]);
-  const [cc, setCc] = useState(['hr-observer@example.com']);
-  const [bcc, setBcc] = useState<string[]>([]);
+  // First To + two Cc = 3 wire-visible; a second To would become Bcc and not count.
+  const [to] = useState(['candidate1@example.com']);
+  const [cc] = useState(['candidate2@example.com', 'hr-observer@example.com']);
   const [confirmOpen, setConfirmOpen] = useState(false);
-
-  const handleMoveToBcc = () => {
-    const next = moveVisibleToBcc({
-      to,
-      cc,
-      bcc,
-      selfAddress: 'jobs@activ.ng',
-    });
-    setTo(next.to);
-    setCc(next.cc);
-    setBcc(next.bcc);
-  };
 
   return (
     <div className="max-w-lg space-y-4 p-6">
-      <div data-testid="state">{JSON.stringify({ to, cc, bcc })}</div>
-      <VisibleRecipientsBanner to={to} cc={cc} onMoveToBcc={handleMoveToBcc} />
+      <div data-testid="state">{JSON.stringify({ to, cc })}</div>
+      <VisibleRecipientsBanner to={to} cc={cc} />
       <Button type="button" onClick={() => setConfirmOpen(true)}>
         Send message
       </Button>
@@ -54,15 +34,10 @@ function GuardrailHarness({
         open={confirmOpen}
         to={to}
         cc={cc}
-        bcc={bcc}
         onCancel={() => setConfirmOpen(false)}
-        onMoveToBcc={() => {
-          handleMoveToBcc();
-          setConfirmOpen(false);
-        }}
         onConfirm={() => {
           setConfirmOpen(false);
-          onDispatched({ to, cc, bcc });
+          onDispatched({ to, cc });
         }}
       />
     </div>
@@ -76,14 +51,14 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe('Visible recipients guardrail (real browser)', () => {
-  it('warns on 2+ visible recipients, blocks accidental send on Cancel/Escape, moves to BCC, and confirms Send anyway cleanly', async () => {
+  it('warns on 2+ wire-visible recipients, blocks accidental send on Cancel/Escape, and confirms Send anyway', async () => {
     const errors: Error[] = [];
     const onError = (e: ErrorEvent) => {
       errors.push(e.error instanceof Error ? e.error : new Error(e.message));
     };
     window.addEventListener('error', onError);
 
-    const dispatched: Array<{ to: string[]; cc: string[]; bcc: string[] }> = [];
+    const dispatched: Array<{ to: string[]; cc: string[] }> = [];
 
     try {
       render(
@@ -93,6 +68,9 @@ describe('Visible recipients guardrail (real browser)', () => {
       );
 
       expect(screen.getByText('3 visible recipients in To/CC')).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: 'Move all to BCC' }),
+      ).not.toBeInTheDocument();
 
       await userEvent.click(
         screen.getByRole('button', { name: 'Send message' }),
@@ -119,26 +97,6 @@ describe('Visible recipients guardrail (real browser)', () => {
       });
       await userEvent.click(sendAnyway);
       expect(dispatched).toHaveLength(1);
-
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Move all to BCC' }),
-      );
-      await waitFor(() => {
-        expect(
-          screen.queryByText(/visible recipients in To\/CC/i),
-        ).not.toBeInTheDocument();
-      });
-      expect(screen.getByTestId('state')).toHaveTextContent(
-        JSON.stringify({
-          to: ['jobs@activ.ng'],
-          cc: [],
-          bcc: [
-            'candidate1@example.com',
-            'candidate2@example.com',
-            'hr-observer@example.com',
-          ],
-        }),
-      );
       expect(errors).toEqual([]);
     } finally {
       window.removeEventListener('error', onError);

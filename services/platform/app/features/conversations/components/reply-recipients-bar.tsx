@@ -15,12 +15,11 @@ export interface ReplyRecipientsBarProps {
   organizationId: string;
   to: ReadonlyArray<string>;
   cc: ReadonlyArray<string>;
-  bcc: ReadonlyArray<string>;
   onToChange: (next: string[]) => void;
   onCcChange: (next: string[]) => void;
-  onBccChange: (next: string[]) => void;
-  onMoveToBcc?: () => void;
-  /** Additional thread participants (To/CC) not already in `to` or the org mailbox. */
+  /** Extra thread To addresses not already in `to` or the org mailbox. */
+  replyAllToAddresses?: ReadonlyArray<string>;
+  /** Additional thread CC (and leftover) participants not already in CC. */
   replyAllAddresses: ReadonlyArray<string>;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
@@ -30,18 +29,17 @@ export interface ReplyRecipientsBarProps {
 /**
  * Compact recipient strip above the reply composer. Stays a single summary
  * line by default (with quick **Reply all** and **Edit** triggers) and expands
- * into To / CC / BCC {@link ContactRecipientPicker} fields on demand so
- * 1:1 replies keep their minimal footprint.
+ * into To / CC {@link ContactRecipientPicker} fields on demand so 1:1 replies
+ * keep their minimal footprint. Extra To addresses become Bcc on send; there
+ * is no Bcc field.
  */
 export function ReplyRecipientsBar({
   organizationId,
   to,
   cc,
-  bcc,
   onToChange,
   onCcChange,
-  onBccChange,
-  onMoveToBcc,
+  replyAllToAddresses = [],
   replyAllAddresses,
   expanded,
   onExpandedChange,
@@ -53,17 +51,24 @@ export function ReplyRecipientsBar({
     () => new Set(cc.map((address) => address.trim().toLowerCase())),
     [cc],
   );
+  const toLower = useMemo(
+    () => new Set(to.map((address) => address.trim().toLowerCase())),
+    [to],
+  );
   const hasPendingReplyAll = useMemo(
     () =>
+      replyAllToAddresses.some(
+        (address) => !toLower.has(address.trim().toLowerCase()),
+      ) ||
       replyAllAddresses.some(
         (address) => !ccLower.has(address.trim().toLowerCase()),
       ),
-    [replyAllAddresses, ccLower],
+    [replyAllToAddresses, replyAllAddresses, toLower, ccLower],
   );
 
   const handleReplyAll = () => {
-    const merged = normalizeRecipientList([...cc, ...replyAllAddresses]);
-    onCcChange(merged);
+    onToChange(normalizeRecipientList([...to, ...replyAllToAddresses]));
+    onCcChange(normalizeRecipientList([...cc, ...replyAllAddresses]));
     onExpandedChange(true);
   };
 
@@ -87,12 +92,6 @@ export function ReplyRecipientsBar({
               <Text variant="muted" className="truncate text-xs">
                 <span className="font-medium">{t('message.ccLabel')}</span>{' '}
                 {cc.join(', ')}
-              </Text>
-            )}
-            {bcc.length > 0 && (
-              <Text variant="muted" className="truncate text-xs">
-                <span className="font-medium">{t('message.bccLabel')}</span>{' '}
-                {bcc.join(', ')}
               </Text>
             )}
           </Row>
@@ -122,13 +121,7 @@ export function ReplyRecipientsBar({
             </Button>
           </Row>
         </Row>
-        <VisibleRecipientsBanner
-          to={to}
-          cc={cc}
-          onMoveToBcc={onMoveToBcc}
-          disabled={disabled}
-          compact
-        />
+        <VisibleRecipientsBanner to={to} cc={cc} compact />
       </Stack>
     );
   }
@@ -174,22 +167,7 @@ export function ReplyRecipientsBar({
         disabled={disabled}
       />
 
-      <ContactRecipientPicker
-        organizationId={organizationId}
-        label={t('compose.bcc')}
-        placeholder={t('compose.bccPlaceholder')}
-        emails={bcc}
-        onEmailsChange={onBccChange}
-        disabled={disabled}
-      />
-
-      <VisibleRecipientsBanner
-        to={to}
-        cc={cc}
-        onMoveToBcc={onMoveToBcc}
-        disabled={disabled}
-        compact
-      />
+      <VisibleRecipientsBanner to={to} cc={cc} compact />
     </Stack>
   );
 }

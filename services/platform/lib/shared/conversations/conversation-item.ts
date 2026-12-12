@@ -75,6 +75,7 @@ export interface ProjectedMessage {
   to?: string[];
   cc?: string[];
   bcc?: string[];
+  composerTo?: string[];
   attachment?: {
     url: string;
     filename: string;
@@ -147,6 +148,7 @@ function projectConversationMessage(
   const to = extractRecipientAddresses(metadata.to);
   const cc = extractRecipientAddresses(metadata.cc);
   const bcc = extractRecipientAddresses(metadata.bcc);
+  const composerTo = extractRecipientAddresses(metadata.composerTo);
   return {
     id: message.id,
     sender:
@@ -185,6 +187,7 @@ function projectConversationMessage(
     ...(to !== undefined ? { to } : {}),
     ...(cc !== undefined ? { cc } : {}),
     ...(bcc !== undefined ? { bcc } : {}),
+    ...(composerTo !== undefined ? { composerTo } : {}),
     ...(attachment !== undefined ? { attachment } : {}),
     ...(attachments !== undefined ? { attachments } : {}),
   };

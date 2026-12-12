@@ -45,17 +45,15 @@ describe('ReplyRecipientsBar', () => {
     vi.clearAllMocks();
   });
 
-  it('renders a collapsed summary with To, CC, and BCC and expands on Edit', async () => {
+  it('renders a collapsed summary with To and CC and expands on Edit', async () => {
     const onExpandedChange = vi.fn();
     const { user, container } = render(
       <ReplyRecipientsBar
         organizationId="org-1"
         to={['alice@example.com']}
         cc={['bob@example.com']}
-        bcc={['audit@example.com']}
         onToChange={vi.fn()}
         onCcChange={vi.fn()}
-        onBccChange={vi.fn()}
         replyAllAddresses={[]}
         expanded={false}
         onExpandedChange={onExpandedChange}
@@ -64,7 +62,7 @@ describe('ReplyRecipientsBar', () => {
 
     expect(screen.getByText(/alice@example.com/)).toBeInTheDocument();
     expect(screen.getByText(/bob@example.com/)).toBeInTheDocument();
-    expect(screen.getByText(/audit@example.com/)).toBeInTheDocument();
+    expect(screen.queryByText(/BCC/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId('picker-to')).toBeNull();
 
     await checkAccessibility(container);
@@ -73,7 +71,8 @@ describe('ReplyRecipientsBar', () => {
     expect(onExpandedChange).toHaveBeenCalledWith(true);
   });
 
-  it('adds missing thread participants to CC and expands on Reply all', async () => {
+  it('adds missing thread To to To and CC extras to CC on Reply all', async () => {
+    const onToChange = vi.fn();
     const onCcChange = vi.fn();
     const onExpandedChange = vi.fn();
     const { user } = render(
@@ -81,10 +80,9 @@ describe('ReplyRecipientsBar', () => {
         organizationId="org-1"
         to={['alice@example.com']}
         cc={['bob@example.com']}
-        bcc={[]}
-        onToChange={vi.fn()}
+        onToChange={onToChange}
         onCcChange={onCcChange}
-        onBccChange={vi.fn()}
+        replyAllToAddresses={['extra@example.com']}
         replyAllAddresses={['BOB@example.com', 'carol@example.com']}
         expanded={false}
         onExpandedChange={onExpandedChange}
@@ -92,6 +90,10 @@ describe('ReplyRecipientsBar', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Reply all' }));
+    expect(onToChange).toHaveBeenCalledWith([
+      'alice@example.com',
+      'extra@example.com',
+    ]);
     expect(onCcChange).toHaveBeenCalledWith([
       'bob@example.com',
       'carol@example.com',
@@ -99,20 +101,17 @@ describe('ReplyRecipientsBar', () => {
     expect(onExpandedChange).toHaveBeenCalledWith(true);
   });
 
-  it('renders To, CC, and BCC pickers when expanded and collapses on Done', async () => {
+  it('renders To and CC pickers when expanded and collapses on Done', async () => {
     const onToChange = vi.fn();
     const onCcChange = vi.fn();
-    const onBccChange = vi.fn();
     const onExpandedChange = vi.fn();
     const { user, container } = render(
       <ReplyRecipientsBar
         organizationId="org-1"
         to={['alice@example.com']}
         cc={[]}
-        bcc={[]}
         onToChange={onToChange}
         onCcChange={onCcChange}
-        onBccChange={onBccChange}
         replyAllAddresses={[]}
         expanded
         onExpandedChange={onExpandedChange}
@@ -121,7 +120,7 @@ describe('ReplyRecipientsBar', () => {
 
     expect(screen.getByTestId('picker-to')).toBeInTheDocument();
     expect(screen.getByTestId('picker-cc')).toBeInTheDocument();
-    expect(screen.getByTestId('picker-bcc')).toBeInTheDocument();
+    expect(screen.queryByTestId('picker-bcc')).toBeNull();
     await checkAccessibility(container);
 
     await user.click(screen.getByRole('button', { name: 'Add To' }));
@@ -133,33 +132,27 @@ describe('ReplyRecipientsBar', () => {
     await user.click(screen.getByRole('button', { name: 'Add CC' }));
     expect(onCcChange).toHaveBeenCalledWith(['cc-added@example.com']);
 
-    await user.click(screen.getByRole('button', { name: 'Add BCC' }));
-    expect(onBccChange).toHaveBeenCalledWith(['bcc-added@example.com']);
-
     await checkAccessibility(container);
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(onExpandedChange).toHaveBeenCalledWith(false);
   });
 
-  it('shows the visible-recipient warning banner for 2+ To/CC recipients and hides it for BCC-only additions', async () => {
-    const onMoveToBcc = vi.fn();
+  it('shows the visible-recipient warning for first To + Cc, not for extra To alone', () => {
     const view = render(
       <ReplyRecipientsBar
         organizationId="org-1"
-        to={['alice@example.com']}
+        to={['alice@example.com', 'extra@example.com']}
         cc={[]}
-        bcc={['b1@example.com', 'b2@example.com']}
         onToChange={vi.fn()}
         onCcChange={vi.fn()}
-        onBccChange={vi.fn()}
-        onMoveToBcc={onMoveToBcc}
         replyAllAddresses={[]}
         expanded={false}
         onExpandedChange={vi.fn()}
       />,
     );
 
+    // Extra To becomes Bcc on the wire — only one visible To remains.
     expect(
       screen.queryByText(/visible recipients in To\/CC/i),
     ).not.toBeInTheDocument();
@@ -169,11 +162,8 @@ describe('ReplyRecipientsBar', () => {
         organizationId="org-1"
         to={['alice@example.com']}
         cc={['carol@example.com']}
-        bcc={['b1@example.com', 'b2@example.com']}
         onToChange={vi.fn()}
         onCcChange={vi.fn()}
-        onBccChange={vi.fn()}
-        onMoveToBcc={onMoveToBcc}
         replyAllAddresses={[]}
         expanded={false}
         onExpandedChange={vi.fn()}
@@ -181,9 +171,8 @@ describe('ReplyRecipientsBar', () => {
     );
 
     expect(screen.getByText('2 visible recipients in To/CC')).toBeVisible();
-    await view.user.click(
-      screen.getByRole('button', { name: 'Move all to BCC' }),
-    );
-    expect(onMoveToBcc).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole('button', { name: 'Move all to BCC' }),
+    ).not.toBeInTheDocument();
   });
 });

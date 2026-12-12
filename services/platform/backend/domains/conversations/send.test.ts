@@ -1351,7 +1351,7 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
     createdAt: 1_000,
   };
 
-  it('composeEmailConversation sends multi-To, CC, and BCC while keeping contact.email first', async () => {
+  it('composeEmailConversation keeps contact.email first To and moves further To into Bcc', async () => {
     const { sql, statements } = fakeSql({
       'email FROM app.contacts': [
         { organizationId: 'o1', email: 'carla@ext.test' },
@@ -1383,9 +1383,9 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
     });
     const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
     expect(payload).toMatchObject({
-      to: ['carla@ext.test', 'bob@ext.test'],
+      to: ['carla@ext.test'],
       cc: ['cc@ext.test'],
-      bcc: ['bcc@ext.test', 'CC2@ext.test'],
+      bcc: ['bob@ext.test', 'bcc@ext.test', 'CC2@ext.test'],
     });
   });
 
@@ -1414,9 +1414,9 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
     expect(convInsert?.values[1]).toBe('ct-matched');
     const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
     expect(payload).toMatchObject({
-      to: ['alice@ext.test', 'bob@ext.test'],
+      to: ['alice@ext.test'],
       cc: ['cc@ext.test'],
-      bcc: ['bcc@ext.test'],
+      bcc: ['bob@ext.test', 'bcc@ext.test'],
     });
   });
 
@@ -1445,7 +1445,7 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
     expect(convInsert?.values[1]).toBeNull();
   });
 
-  it('replyToConversation forwards explicit to, cc, and bcc', async () => {
+  it('replyToConversation moves further To into Bcc and keeps Cc', async () => {
     const { sql } = fakeSql({
       'FROM app.conversations c': [
         {
@@ -1474,13 +1474,13 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
 
     const [payload] = addJobInTx.mock.calls[0]?.slice(2) ?? [];
     expect(payload).toMatchObject({
-      to: ['carla@ext.test', 'extra@ext.test'],
+      to: ['carla@ext.test'],
       cc: ['cc@ext.test'],
-      bcc: ['bcc@ext.test'],
+      bcc: ['extra@ext.test', 'bcc@ext.test'],
     });
   });
 
-  it('undoSendMessage returns stored to, cc, and bcc recipients', async () => {
+  it('undoSendMessage returns logical To from composerTo, folding wire Bcc when absent', async () => {
     const { sql } = fakeSql({
       'FROM app.conversation_messages WHERE id = ? LIMIT 1': [
         {
@@ -1488,9 +1488,10 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
           metadata: {
             ...QUEUED_ROW.metadata,
             sourceMarkdown: 'Draft body',
-            to: ['a@ext.test', 'b@ext.test'],
+            to: ['a@ext.test'],
             cc: ['c@ext.test'],
-            bcc: ['d@ext.test'],
+            bcc: ['b@ext.test'],
+            composerTo: ['a@ext.test', 'b@ext.test'],
           },
         },
       ],
@@ -1510,8 +1511,8 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
       sourceMarkdown: 'Draft body',
       to: ['a@ext.test', 'b@ext.test'],
       cc: ['c@ext.test'],
-      bcc: ['d@ext.test'],
     });
+    expect(undone).not.toHaveProperty('bcc');
   });
 
   it('retrySendMessage preserves bcc alongside to and cc', async () => {

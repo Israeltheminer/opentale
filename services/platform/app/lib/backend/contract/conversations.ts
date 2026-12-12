@@ -497,6 +497,7 @@ export interface ConversationsContract {
           to?: string[];
           cc?: string[];
           bcc?: string[];
+          composerTo?: string[];
         }>;
         id: string;
         organizationId: string;

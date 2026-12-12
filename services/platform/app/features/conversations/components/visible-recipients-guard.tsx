@@ -8,51 +8,27 @@ import { Text } from '@tale/ui/text';
 import { AlertTriangle } from 'lucide-react';
 
 import { useT } from '@/lib/i18n/client';
-import { normalizeRecipientList } from '@/lib/shared/conversations/recipients';
+import {
+  normalizeRecipientList,
+  visibleWireRecipients,
+} from '@/lib/shared/conversations/recipients';
 
-/** Number of visible To/CC recipients that triggers privacy guardrails. */
+/** Number of wire-visible recipients that triggers privacy guardrails. */
 export const VISIBLE_RECIPIENTS_GUARD_THRESHOLD = 2;
 
 const PREVIEW_LIMIT = 5;
 
-export type VisibleRecipientsGuardDecision =
-  | 'cancel'
-  | 'move-to-bcc'
-  | 'confirm';
+export type VisibleRecipientsGuardDecision = 'cancel' | 'confirm';
 
-/** Deduplicated list of addresses visible to every recipient (`To` + `CC`). */
+/**
+ * Addresses that remain visible on the wire: first To + every Cc.
+ * Extra To addresses become Bcc and do not count.
+ */
 export function visibleRecipientList(
   to: ReadonlyArray<string>,
   cc: ReadonlyArray<string>,
 ): string[] {
-  return normalizeRecipientList([...to, ...cc]);
-}
-
-/**
- * Move all external `To` and `CC` addresses into `BCC` so recipients cannot see
- * each other's email addresses, placing `selfAddress` (when provided) in `To`.
- */
-export function moveVisibleToBcc({
-  to,
-  cc,
-  bcc,
-  selfAddress,
-}: {
-  to: ReadonlyArray<string>;
-  cc: ReadonlyArray<string>;
-  bcc: ReadonlyArray<string>;
-  selfAddress?: string;
-}): { to: string[]; cc: string[]; bcc: string[] } {
-  const self = selfAddress?.trim() ?? '';
-  const selfLower = self.toLowerCase();
-  const moved = normalizeRecipientList([...to, ...cc]).filter(
-    (address) => !selfLower || address.toLowerCase() !== selfLower,
-  );
-  return {
-    to: self ? [self] : [],
-    cc: [],
-    bcc: normalizeRecipientList([...bcc, ...moved]),
-  };
+  return visibleWireRecipients(to, cc);
 }
 
 function summarizeAddresses(
@@ -68,20 +44,16 @@ function summarizeAddresses(
 export interface VisibleRecipientsBannerProps {
   to: ReadonlyArray<string>;
   cc: ReadonlyArray<string>;
-  onMoveToBcc?: () => void;
-  disabled?: boolean;
   compact?: boolean;
 }
 
 /**
- * Proactive inline warning shown whenever 2+ addresses are placed in visible
- * `To` or `CC` fields, with a one-click action to move them into `BCC`.
+ * Proactive inline warning when 2+ addresses remain visible on the wire
+ * (first To + Cc). Extra To addresses become Bcc and do not trigger it.
  */
 export function VisibleRecipientsBanner({
   to,
   cc,
-  onMoveToBcc,
-  disabled,
   compact = false,
 }: VisibleRecipientsBannerProps) {
   const { t } = useT('conversations');
@@ -96,24 +68,7 @@ export function VisibleRecipientsBanner({
       title={t('compose.visibleRecipientsWarning.bannerTitle', {
         count: visible.length,
       })}
-      description={
-        <Stack gap={2}>
-          <span>{t('compose.visibleRecipientsWarning.bannerDescription')}</span>
-          {onMoveToBcc && (
-            <div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={disabled}
-                onClick={onMoveToBcc}
-              >
-                {t('compose.visibleRecipientsWarning.moveToBcc')}
-              </Button>
-            </div>
-          )}
-        </Stack>
-      }
+      description={t('compose.visibleRecipientsWarning.bannerDescription')}
     />
   );
 }
@@ -122,30 +77,28 @@ export interface VisibleRecipientsGuardDialogProps {
   open: boolean;
   to: ReadonlyArray<string>;
   cc: ReadonlyArray<string>;
-  bcc: ReadonlyArray<string>;
   onCancel: () => void;
   onConfirm: () => void;
-  onMoveToBcc?: () => void;
 }
 
 /**
- * Pre-send confirmation dialog shown when sending to 2+ visible (`To`/`CC`)
- * recipients so accidental group leaks are caught before delivery starts.
+ * Pre-send confirmation when sending to 2+ wire-visible recipients (first To
+ * + Cc). Extra To addresses are already Bcc on the wire and are not listed.
  */
 export function VisibleRecipientsGuardDialog({
   open,
   to,
   cc,
-  bcc,
   onCancel,
   onConfirm,
-  onMoveToBcc,
 }: VisibleRecipientsGuardDialogProps) {
   const { t } = useT('conversations');
 
   const visible = visibleRecipientList(to, cc);
   const moreLabel = (remaining: number) =>
     t('compose.visibleRecipientsWarning.moreCount', { count: remaining });
+  // Dialog shows the wire-visible To (first only) and Cc.
+  const wireTo = normalizeRecipientList(to).slice(0, 1);
 
   return (
     <Dialog
@@ -171,11 +124,6 @@ export function VisibleRecipientsGuardDialog({
           <Button type="button" variant="secondary" onClick={onCancel}>
             {t('compose.visibleRecipientsWarning.cancel')}
           </Button>
-          {onMoveToBcc && (
-            <Button type="button" variant="secondary" onClick={onMoveToBcc}>
-              {t('compose.visibleRecipientsWarning.moveToBcc')}
-            </Button>
-          )}
           <Button type="button" variant="warning" onClick={onConfirm}>
             {t('compose.visibleRecipientsWarning.sendAnyway')}
           </Button>
@@ -186,12 +134,12 @@ export function VisibleRecipientsGuardDialog({
         gap={2}
         className="border-border bg-muted/40 rounded-lg border p-3 text-xs"
       >
-        {to.length > 0 && (
+        {wireTo.length > 0 && (
           <Text variant="muted" className="text-xs break-words">
             <span className="text-foreground font-medium">
               {t('message.toLabel')}
             </span>{' '}
-            {summarizeAddresses(to, moreLabel)}
+            {summarizeAddresses(wireTo, moreLabel)}
           </Text>
         )}
         {cc.length > 0 && (
@@ -200,16 +148,6 @@ export function VisibleRecipientsGuardDialog({
               {t('message.ccLabel')}
             </span>{' '}
             {summarizeAddresses(cc, moreLabel)}
-          </Text>
-        )}
-        {bcc.length > 0 && (
-          <Text variant="muted" className="text-xs">
-            <span className="text-foreground font-medium">
-              {t('message.bccLabel')}
-            </span>{' '}
-            {t('compose.visibleRecipientsWarning.bccHidden', {
-              count: bcc.length,
-            })}
           </Text>
         )}
       </Stack>

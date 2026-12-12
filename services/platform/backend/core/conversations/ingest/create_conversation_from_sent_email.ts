@@ -277,7 +277,9 @@ export async function createConversationFromSentEmail(
         contactId: contactResult.contactId,
         externalMessageId: normalizeExternalMessageId(email.messageId),
         subject: email.subject || NO_SUBJECT,
-        status: params.status ?? 'open',
+        // Omit status when the sync did not name one so createConversation
+        // can default a blocked From to spam (sender block list).
+        ...(params.status !== undefined ? { status: params.status } : {}),
         priority: params.priority,
         type: params.type || 'general',
         channel: 'email',

@@ -34,6 +34,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 
+import { useContact } from '@/app/features/contacts/hooks/queries';
 import { useMembers } from '@/app/features/settings/organization/hooks/queries';
 import { useOrgTeams } from '@/app/features/settings/teams/hooks/queries';
 import { AssigneeAvatar } from '@/app/features/tasks/components/assignee-avatar';
@@ -43,6 +44,10 @@ import { usePersistedState } from '@/app/hooks/use-persisted-state';
 import { useAuth } from '@/app/hooks/use-session-user';
 import { backendErrorFromResponse } from '@/app/lib/backend/adapters';
 import { useT } from '@/lib/i18n/client';
+import {
+  composeToWithContact,
+  consumeLegacyBccDraft,
+} from '@/lib/shared/conversations/recipients';
 
 import {
   useComposeEmailConversation,
@@ -62,7 +67,6 @@ import {
 import { ContactRecipientPicker } from './contact-recipient-picker';
 import { messageDraftKeys, type AttachedFile } from './message-editor/types';
 import {
-  moveVisibleToBcc,
   VISIBLE_RECIPIENTS_GUARD_THRESHOLD,
   VisibleRecipientsBanner,
   VisibleRecipientsGuardDialog,
@@ -195,12 +199,23 @@ function ComposeEmailDraft({
     `${draftPrefix}-cc`,
     EMPTY_RECIPIENTS,
   );
-  const [bccEmails, setBccEmails, clearBccEmails] = usePersistedState<string[]>(
-    `${draftPrefix}-bcc`,
-    EMPTY_RECIPIENTS,
+  const selectedContact = useContact(contactId || undefined);
+  const composeTo = useMemo(
+    () => composeToWithContact(selectedContact?.email, toEmails),
+    [selectedContact?.email, toEmails],
   );
+  const toEmailsRef = useRef(toEmails);
+  toEmailsRef.current = toEmails;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const merged = consumeLegacyBccDraft(
+      window.localStorage,
+      `${draftPrefix}-bcc`,
+      toEmailsRef.current,
+    );
+    if (merged !== undefined) setToEmails(merged);
+  }, [draftPrefix, setToEmails]);
   const [showCc, setShowCc] = useState(() => ccEmails.length > 0);
-  const [showBcc, setShowBcc] = useState(() => bccEmails.length > 0);
   // The chosen mailbox, by credential id. A draft from before one connector
   // could hold several mailboxes stored the connector slug under `-inbox`;
   // that key is only read to resume such a draft.
@@ -385,26 +400,31 @@ function ComposeEmailDraft({
     clearContactId();
     clearToEmails();
     clearCcEmails();
-    clearBccEmails();
     setShowCc(false);
-    setShowBcc(false);
     clearMailboxId();
     clearLegacyInbox();
     clearSenderAddress();
     clearSubject();
     clearAssigneeUserId();
     clearAssigneeTeamId();
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`${draftPrefix}-bcc`);
+      } catch {
+        // Draft fields already cleared; leftover Bcc storage is best-effort.
+      }
+    }
   }, [
     clearContactId,
     clearToEmails,
     clearCcEmails,
-    clearBccEmails,
     clearMailboxId,
     clearLegacyInbox,
     clearSenderAddress,
     clearSubject,
     clearAssigneeUserId,
     clearAssigneeTeamId,
+    draftPrefix,
   ]);
 
   const handleAssignChange = (value: string) => {
@@ -475,23 +495,6 @@ function ComposeEmailDraft({
     );
   };
 
-  const handleMoveToBcc = effectiveSender
-    ? () => {
-        const next = moveVisibleToBcc({
-          to: toEmails,
-          cc: ccEmails,
-          bcc: bccEmails,
-          selfAddress: effectiveSender,
-        });
-        setToEmails(next.to);
-        setCcEmails(next.cc);
-        setBccEmails(next.bcc);
-        setContactId('');
-        setShowCc(false);
-        setShowBcc(true);
-      }
-    : undefined;
-
   const handleSend = async (
     message: string,
     attachments?: AttachedFile[],
@@ -502,8 +505,10 @@ function ComposeEmailDraft({
     }
     if (!hasRecipients || !selectedConnector || !subject.trim()) return;
 
+    // Warn only for wire-visible addresses (first To + Cc). Extra To become
+    // Bcc on the server and do not trigger the guard.
     if (
-      visibleRecipientList(toEmails, ccEmails).length >=
+      visibleRecipientList(composeTo, ccEmails).length >=
       VISIBLE_RECIPIENTS_GUARD_THRESHOLD
     ) {
       const decision = await new Promise<VisibleRecipientsGuardDecision>(
@@ -514,10 +519,6 @@ function ComposeEmailDraft({
         },
       );
       if (decision === 'cancel') return false;
-      if (decision === 'move-to-bcc') {
-        handleMoveToBcc?.();
-        return false;
-      }
     }
 
     // Freeze the draft before anything leaves: the request carries the fields
@@ -543,7 +544,6 @@ function ComposeEmailDraft({
           ...(contactId ? { contactId } : {}),
           ...(toEmails.length > 0 ? { to: toEmails } : {}),
           ...(ccEmails.length > 0 ? { cc: ccEmails } : {}),
-          ...(bccEmails.length > 0 ? { bcc: bccEmails } : {}),
           connectorName: selectedConnector.slug,
           credentialId: selectedConnector.credentialId,
           subject: subject.trim(),
@@ -580,38 +580,19 @@ function ComposeEmailDraft({
   };
 
   const ccVisible = showCc || ccEmails.length > 0;
-  const bccVisible = showBcc || bccEmails.length > 0;
-  const toLabelAction =
-    !ccVisible || !bccVisible ? (
-      <Row gap={1}>
-        {!ccVisible && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
-            disabled={isSending}
-            onClick={() => setShowCc(true)}
-            aria-label={t('compose.showCc')}
-          >
-            {t('compose.cc')}
-          </Button>
-        )}
-        {!bccVisible && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
-            disabled={isSending}
-            onClick={() => setShowBcc(true)}
-            aria-label={t('compose.showBcc')}
-          >
-            {t('compose.bcc')}
-          </Button>
-        )}
-      </Row>
-    ) : undefined;
+  const toLabelAction = !ccVisible ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
+      disabled={isSending}
+      onClick={() => setShowCc(true)}
+      aria-label={t('compose.showCc')}
+    >
+      {t('compose.cc')}
+    </Button>
+  ) : undefined;
 
   return (
     <>
@@ -646,7 +627,8 @@ function ComposeEmailDraft({
 
           <div className="mx-auto w-full max-w-3xl px-4 pt-4 sm:px-6">
             <Stack gap={4}>
-              {/* The "who" first — external recipients (To/CC/BCC), then internal owner. */}
+              {/* The "who" first — external recipients (To/CC), then internal owner.
+                  Extra To addresses become Bcc on send; there is no Bcc field. */}
               <ContactRecipientPicker
                 organizationId={organizationId}
                 required
@@ -669,23 +651,7 @@ function ComposeEmailDraft({
                 />
               )}
 
-              {bccVisible && (
-                <ContactRecipientPicker
-                  organizationId={organizationId}
-                  label={t('compose.bcc')}
-                  placeholder={t('compose.bccPlaceholder')}
-                  emails={bccEmails}
-                  onEmailsChange={setBccEmails}
-                  disabled={isSending}
-                />
-              )}
-
-              <VisibleRecipientsBanner
-                to={toEmails}
-                cc={ccEmails}
-                onMoveToBcc={handleMoveToBcc}
-                disabled={isSending}
-              />
+              <VisibleRecipientsBanner to={composeTo} cc={ccEmails} />
 
               <SearchableSelect
                 label={t('compose.assignLabel')}
@@ -933,23 +899,13 @@ function ComposeEmailDraft({
       {guardPrompt && (
         <VisibleRecipientsGuardDialog
           open
-          to={toEmails}
+          to={composeTo}
           cc={ccEmails}
-          bcc={bccEmails}
           onCancel={() => {
             const prompt = guardPrompt;
             setGuardPrompt(null);
             prompt.resolve('cancel');
           }}
-          onMoveToBcc={
-            handleMoveToBcc
-              ? () => {
-                  const prompt = guardPrompt;
-                  setGuardPrompt(null);
-                  prompt.resolve('move-to-bcc');
-                }
-              : undefined
-          }
           onConfirm={() => {
             const prompt = guardPrompt;
             setGuardPrompt(null);

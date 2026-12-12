@@ -30868,6 +30868,72 @@ async function checkConversations(
       contactAfterForeign[0]?.contactId === contactId,
     `status=${patchForeignContact.status} (want 404) error=${patchForeignBody.success ? patchForeignBody.data.error : 'ERR'} contactKept=${contactAfterForeign[0]?.contactId === contactId}`,
   );
+  // Sender spam follow-through (CONV-R24): Mark as spam blocks the From so
+  // a later new inbound thread from that address is created as spam; Reopen
+  // lifts the block. Exact lowercased address; threaded replies unchanged.
+  await sql`
+    UPDATE app.conversations
+    SET metadata = coalesce(metadata, '{}'::jsonb)
+      || '{"from":[{"address":"Customer@Inbox.Test"}],"unread_count":1}'::jsonb,
+        status = 'open'
+    WHERE id = ${conversationId}
+  `;
+  const patchSpam = await api(`/${conversationId}`, {
+    method: 'PATCH',
+    body: { status: 'spam' },
+  });
+  const blockedAfterSpam = await sql<{ email: string }[]>`
+    SELECT email FROM app.conversation_blocked_senders
+    WHERE org_id = ${orgId} AND email = 'customer@inbox.test'
+  `;
+  const autoSpamId = await sql.begin((tx) =>
+    createConversation(tx, {
+      organizationId: orgId,
+      contactId,
+      subject: 'Another pitch',
+      channel: 'email',
+      direction: 'inbound',
+      connectorName: 'imap-smtp',
+      metadata: { from: [{ address: 'Customer@Inbox.Test' }] },
+      externalMessageId: '<pitch-2@inbox.test>',
+    }),
+  );
+  const autoSpamRow = await sql<{ status: string | null }[]>`
+    SELECT status FROM app.conversations WHERE id = ${autoSpamId}
+  `;
+  const patchReopenSpam = await api(`/${conversationId}`, {
+    method: 'PATCH',
+    body: { status: 'open' },
+  });
+  const blockedAfterReopen = await sql<{ email: string }[]>`
+    SELECT email FROM app.conversation_blocked_senders
+    WHERE org_id = ${orgId} AND email = 'customer@inbox.test'
+  `;
+  const afterUnblockId = await sql.begin((tx) =>
+    createConversation(tx, {
+      organizationId: orgId,
+      contactId,
+      subject: 'Legitimate again',
+      channel: 'email',
+      direction: 'inbound',
+      connectorName: 'imap-smtp',
+      metadata: { from: [{ address: 'customer@inbox.test' }] },
+      externalMessageId: '<legit-3@inbox.test>',
+    }),
+  );
+  const afterUnblockRow = await sql<{ status: string | null }[]>`
+    SELECT status FROM app.conversations WHERE id = ${afterUnblockId}
+  `;
+  const senderSpamFollowThrough =
+    patchSpam.status === 200 &&
+    blockedAfterSpam[0]?.email === 'customer@inbox.test' &&
+    autoSpamRow[0]?.status === 'spam' &&
+    patchReopenSpam.status === 200 &&
+    blockedAfterReopen.length === 0 &&
+    afterUnblockRow[0]?.status === 'open';
+  await sql`DELETE FROM app.conversations WHERE id = ${autoSpamId}`;
+  await sql`DELETE FROM app.conversations WHERE id = ${afterUnblockId}`;
+
   // Junk in one row's unread_count must not 500 the org's count tiles.
   await sql`
     UPDATE app.conversations
@@ -30914,10 +30980,11 @@ async function checkConversations(
       closedRow[0]?.status === 'closed' &&
       closedRow[0]?.resolvedBy !== null &&
       patchKeepsRecord &&
+      senderSpamFollowThrough &&
       countsWithJunk.status === 200 &&
       deleted.status === 204 &&
       remnants[0]?.count === '0',
-    `listed=${row !== undefined} unread=${row?.unread} preview=${row?.lastMessagePreview === 'Where is my order?'} contact=${row?.contact?.email}, counts=${counts.success ? `${counts.data.byStatus.open ?? 0}/${counts.data.unread}` : 'ERR'}, memberHidden=${hiddenBefore}→assigned visible=${visibleAfter} bell=${assignBell[0]?.count}, pageSlot=${fullPage} (rows=${slotPage.page.length} tile=${memberCounts.open ?? 0}), strangerRefused=${strangerRefused} (${strangerAssign.status}/${strangerBody.success ? strangerBody.data.error : 'ERR'}), teamSees=${teammateSees} teamBell=${teamBell[0]?.count}, noteKeepsUnread=${unreadStillOne} readClears=${afterRead.success && afterRead.data.conversation.metadata?.unread_count === 0}, close=${closed.success ? closed.data.successCount : 'ERR'} status=${closedRow[0]?.status}/${closedRow[0]?.resolvedBy !== null}, patchClose=${patchClose.status}/${patchMeta.status} record=${patchKeepsRecord} (resolved_by=${patched?.metadata?.resolved_by === userId} unread=${String(patched?.metadata?.unread_count)} note=${String(patched?.metadata?.priority_note)}) countsWithJunk=${countsWithJunk.status}, del=${deleted.status} remnants=${remnants[0]?.count}`,
+    `listed=${row !== undefined} unread=${row?.unread} preview=${row?.lastMessagePreview === 'Where is my order?'} contact=${row?.contact?.email}, counts=${counts.success ? `${counts.data.byStatus.open ?? 0}/${counts.data.unread}` : 'ERR'}, memberHidden=${hiddenBefore}→assigned visible=${visibleAfter} bell=${assignBell[0]?.count}, pageSlot=${fullPage} (rows=${slotPage.page.length} tile=${memberCounts.open ?? 0}), strangerRefused=${strangerRefused} (${strangerAssign.status}/${strangerBody.success ? strangerBody.data.error : 'ERR'}), teamSees=${teammateSees} teamBell=${teamBell[0]?.count}, noteKeepsUnread=${unreadStillOne} readClears=${afterRead.success && afterRead.data.conversation.metadata?.unread_count === 0}, close=${closed.success ? closed.data.successCount : 'ERR'} status=${closedRow[0]?.status}/${closedRow[0]?.resolvedBy !== null}, patchClose=${patchClose.status}/${patchMeta.status} record=${patchKeepsRecord} (resolved_by=${patched?.metadata?.resolved_by === userId} unread=${String(patched?.metadata?.unread_count)} note=${String(patched?.metadata?.priority_note)}) senderSpam=${senderSpamFollowThrough} (block=${blockedAfterSpam[0]?.email} auto=${autoSpamRow[0]?.status} reopenBlock=${blockedAfterReopen.length} after=${afterUnblockRow[0]?.status}) countsWithJunk=${countsWithJunk.status}, del=${deleted.status} remnants=${remnants[0]?.count}`,
   );
 
   // --- Write gate: editor-or-above, assignment privacy held constant ----
