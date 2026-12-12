@@ -30868,7 +30868,7 @@ async function checkConversations(
       contactAfterForeign[0]?.contactId === contactId,
     `status=${patchForeignContact.status} (want 404) error=${patchForeignBody.success ? patchForeignBody.data.error : 'ERR'} contactKept=${contactAfterForeign[0]?.contactId === contactId}`,
   );
-  // Sender spam follow-through (CONV-R15): Mark as spam blocks the From so
+  // Sender spam follow-through (CONV-R24): Mark as spam blocks the From so
   // a later new inbound thread from that address is created as spam; Reopen
   // lifts the block. Exact lowercased address; threaded replies unchanged.
   await sql`

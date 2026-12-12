@@ -299,9 +299,10 @@ describe('stamps no Date can hold', () => {
       {
         direction: 'outbound',
         metadata: {
-          to: ['alice@example.com', 'bob@example.com'],
+          to: ['alice@example.com'],
           cc: ['cc@example.com'],
-          bcc: ['bcc@example.com'],
+          bcc: ['bob@example.com'],
+          composerTo: ['alice@example.com', 'bob@example.com'],
         },
       },
       {
@@ -315,9 +316,10 @@ describe('stamps no Date can hold', () => {
     ]);
 
     expect(messages[0]).toMatchObject({
-      to: ['alice@example.com', 'bob@example.com'],
+      to: ['alice@example.com'],
       cc: ['cc@example.com'],
-      bcc: ['bcc@example.com'],
+      bcc: ['bob@example.com'],
+      composerTo: ['alice@example.com', 'bob@example.com'],
     });
     expect(messages[1]).toMatchObject({
       to: ['support@example.com'],

@@ -230,6 +230,21 @@ progress; with no active mailbox at all, it fails and names the connector.
   read; once the support mailbox is disconnected, the run fails and says no active Gmail
   mailbox carries its name.
 
+### CONV-R24 · Mark as spam blocks that customer From for later new threads
+
+Marking a conversation as spam records its customer address on the organization
+block list. For inbound mail that is the metadata From; for an outbound compose
+it is the linked contact, never the mailbox stamped on `metadata.to`. A later
+inbound create that names no status becomes spam when that exact lowercased
+From is blocked. Reopening (any flip out of spam) deletes every block this
+conversation wrote, even if its contact later changed, and also the current
+customer address. An explicit status, a threaded reply, and existing open
+threads are unchanged. `CONV-R15` is the API mirror-close rule, not this.
+
+- **Example**: Ada marks a pitch from `junk@spam.example` as spam. A new mail
+  from that address with a fresh Message-ID lands in Spam. She reopens the first
+  thread; a further new mail from that address lands in Open.
+
 ## Routing
 
 A routing rule names where a conversation arrives and who it goes to: a team, a person or

@@ -17,7 +17,9 @@ export interface ReplyRecipientsBarProps {
   cc: ReadonlyArray<string>;
   onToChange: (next: string[]) => void;
   onCcChange: (next: string[]) => void;
-  /** Additional thread participants (To/CC) not already in `to` or the org mailbox. */
+  /** Extra thread To addresses not already in `to` or the org mailbox. */
+  replyAllToAddresses?: ReadonlyArray<string>;
+  /** Additional thread CC (and leftover) participants not already in CC. */
   replyAllAddresses: ReadonlyArray<string>;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
@@ -37,6 +39,7 @@ export function ReplyRecipientsBar({
   cc,
   onToChange,
   onCcChange,
+  replyAllToAddresses = [],
   replyAllAddresses,
   expanded,
   onExpandedChange,
@@ -48,17 +51,24 @@ export function ReplyRecipientsBar({
     () => new Set(cc.map((address) => address.trim().toLowerCase())),
     [cc],
   );
+  const toLower = useMemo(
+    () => new Set(to.map((address) => address.trim().toLowerCase())),
+    [to],
+  );
   const hasPendingReplyAll = useMemo(
     () =>
+      replyAllToAddresses.some(
+        (address) => !toLower.has(address.trim().toLowerCase()),
+      ) ||
       replyAllAddresses.some(
         (address) => !ccLower.has(address.trim().toLowerCase()),
       ),
-    [replyAllAddresses, ccLower],
+    [replyAllToAddresses, replyAllAddresses, toLower, ccLower],
   );
 
   const handleReplyAll = () => {
-    const merged = normalizeRecipientList([...cc, ...replyAllAddresses]);
-    onCcChange(merged);
+    onToChange(normalizeRecipientList([...to, ...replyAllToAddresses]));
+    onCcChange(normalizeRecipientList([...cc, ...replyAllAddresses]));
     onExpandedChange(true);
   };
 

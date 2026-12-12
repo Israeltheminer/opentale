@@ -148,7 +148,7 @@ describe('updateConversation (the PATCH door)', () => {
     );
   });
 
-  it('marking spam syncs the sender block; reopening lifts it [CONV-R15]', async () => {
+  it('marking spam syncs the sender block; reopening lifts it [CONV-R24]', async () => {
     vi.mocked(syncSenderBlockForStatusFlip).mockClear();
     const spamMeta = {
       ...STORED_METADATA,

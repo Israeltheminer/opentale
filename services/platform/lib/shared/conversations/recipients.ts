@@ -4,6 +4,12 @@ import { UNKNOWN_CONTACT_EMAIL } from './reply-recipient';
 
 export const MAX_RECIPIENTS_PER_FIELD = 50;
 
+/**
+ * Composer To may hold the visible first address plus every extra To that
+ * becomes Bcc on the wire, so one more than a single field's cap.
+ */
+export const MAX_COMPOSER_TO_RECIPIENTS = MAX_RECIPIENTS_PER_FIELD + 1;
+
 const EMAIL_SCHEMA = z.string().email();
 
 /**
@@ -41,6 +47,26 @@ export function normalizeRecipientList(
 }
 
 /**
+ * The To list the send door builds: a selected contact's email first, then
+ * the composer To, deduplicated. Use this for privacy guards so they match
+ * the queued envelope.
+ */
+export function composeToWithContact(
+  contactEmail: string | null | undefined,
+  to: readonly string[],
+): string[] {
+  const contact = contactEmail?.trim();
+  if (
+    contact === undefined ||
+    contact === '' ||
+    contact.toLowerCase() === UNKNOWN_CONTACT_EMAIL
+  ) {
+    return normalizeRecipientList(to);
+  }
+  return normalizeRecipientList([contact, ...to]);
+}
+
+/**
  * Composer To may hold several addresses; the wire keeps only the first as
  * To and moves every further To into Bcc so recipients cannot see each other.
  * Cc is unchanged. Explicit `bcc` (automations, retry of already-split mail)
@@ -74,6 +100,49 @@ export function visibleWireRecipients(
 ): string[] {
   const { to: wireTo, cc: wireCc } = splitToAsBcc({ to, cc });
   return normalizeRecipientList([...wireTo, ...wireCc]);
+}
+
+/**
+ * Logical composer To after undo or a leftover Bcc draft: prefer the stamp
+ * written at send, else fold wire To + Bcc, never past the composer cap.
+ */
+export function restoreComposerTo(args: {
+  composerTo?: readonly string[];
+  to?: readonly string[];
+  bcc?: readonly string[];
+}): string[] {
+  const preferred =
+    args.composerTo !== undefined && args.composerTo.length > 0
+      ? args.composerTo
+      : [...(args.to ?? []), ...(args.bcc ?? [])];
+  return normalizeRecipientList(preferred).slice(0, MAX_COMPOSER_TO_RECIPIENTS);
+}
+
+/**
+ * Lift a pre-Bcc-removal compose draft into To and drop the stored key.
+ * Returns the merged list when there was leftover Bcc, otherwise undefined.
+ */
+export function consumeLegacyBccDraft(
+  storage: {
+    getItem: (key: string) => string | null;
+    removeItem: (key: string) => void;
+  },
+  bccKey: string,
+  currentTo: readonly string[],
+): string[] | undefined {
+  const raw = storage.getItem(bccKey);
+  if (raw === null || raw === '') return undefined;
+  storage.removeItem(bccKey);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const legacy = parsed.filter((value) => typeof value === 'string');
+  if (legacy.length === 0) return undefined;
+  return restoreComposerTo({ to: currentTo, bcc: legacy });
 }
 
 /**

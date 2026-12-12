@@ -5,8 +5,10 @@ import { nextConversationLastMessageAt } from '../../../lib/shared/conversations
 import { hasBodyOrAttachments } from '../../../lib/shared/conversations/outbound-content.ts';
 import {
   isValidRecipientEmail,
+  MAX_COMPOSER_TO_RECIPIENTS,
   MAX_RECIPIENTS_PER_FIELD,
   normalizeRecipientList,
+  restoreComposerTo,
   splitToAsBcc,
 } from '../../../lib/shared/conversations/recipients.ts';
 import { inboundRecipientAddress } from '../../../lib/shared/conversations/reply-from.ts';
@@ -95,10 +97,12 @@ function validateRecipientField(
 ): string[] | undefined {
   const normalized = normalizeRecipientList(addresses);
   if (normalized.length === 0) return undefined;
-  if (normalized.length > MAX_RECIPIENTS_PER_FIELD) {
+  const cap =
+    field === 'to' ? MAX_COMPOSER_TO_RECIPIENTS : MAX_RECIPIENTS_PER_FIELD;
+  if (normalized.length > cap) {
     throw new ConversationError(
       'invalid_recipient_email',
-      `Too many ${field.toUpperCase()} recipients (max ${MAX_RECIPIENTS_PER_FIELD})`,
+      `Too many ${field.toUpperCase()} recipients (max ${cap})`,
       400,
     );
   }
@@ -329,6 +333,7 @@ async function sendMessageViaConnectorInTx(
       }))
     : undefined;
 
+  const composerTo = normalizeRecipientList(args.to);
   const messageMetadata: Record<string, unknown> = {
     sender: 'connector',
     isCustomer: false,
@@ -338,6 +343,7 @@ async function sendMessageViaConnectorInTx(
     scheduledSendAt: now + undoSendDelayMs(),
     sendContentType: args.html ? 'HTML' : 'Text',
     ...(args.sourceMarkdown ? { sourceMarkdown: args.sourceMarkdown } : {}),
+    ...(composerTo.length > 1 ? { composerTo } : {}),
     ...(cc?.length ? { cc } : {}),
     ...(bcc?.length ? { bcc } : {}),
     ...(inReplyTo ? { inReplyTo } : {}),
@@ -799,10 +805,10 @@ export async function composeEmailConversation(
     }
     resolvedContactId = args.contactId;
     to = normalizeRecipientList([contact.email, ...(validatedTo ?? [])]);
-    if (to.length > MAX_RECIPIENTS_PER_FIELD) {
+    if (to.length > MAX_COMPOSER_TO_RECIPIENTS) {
       throw new ConversationError(
         'invalid_recipient_email',
-        `Too many TO recipients (max ${MAX_RECIPIENTS_PER_FIELD})`,
+        `Too many TO recipients (max ${MAX_COMPOSER_TO_RECIPIENTS})`,
         400,
       );
     }
@@ -988,9 +994,12 @@ export async function undoSendMessage(
       status: 'success',
     });
     const sourceMarkdown = metadata.sourceMarkdown;
-    const to = asStringArray(metadata.to);
     const cc = asStringArray(metadata.cc);
-    const bcc = asStringArray(metadata.bcc);
+    const restoredTo = restoreComposerTo({
+      composerTo: asStringArray(metadata.composerTo),
+      to: asStringArray(metadata.to),
+      bcc: asStringArray(metadata.bcc),
+    });
     return {
       sourceMarkdown:
         typeof sourceMarkdown === 'string' ? sourceMarkdown : null,
@@ -1002,9 +1011,8 @@ export async function undoSendMessage(
           size: attachment.size,
         }),
       ),
-      ...(to ? { to } : {}),
+      ...(restoredTo.length > 0 ? { to: restoredTo } : {}),
       ...(cc ? { cc } : {}),
-      ...(bcc ? { bcc } : {}),
     };
   });
 }

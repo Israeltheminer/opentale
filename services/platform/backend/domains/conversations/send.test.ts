@@ -1480,7 +1480,7 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
     });
   });
 
-  it('undoSendMessage returns stored to, cc, and bcc recipients', async () => {
+  it('undoSendMessage returns logical To from composerTo, folding wire Bcc when absent', async () => {
     const { sql } = fakeSql({
       'FROM app.conversation_messages WHERE id = ? LIMIT 1': [
         {
@@ -1488,9 +1488,10 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
           metadata: {
             ...QUEUED_ROW.metadata,
             sourceMarkdown: 'Draft body',
-            to: ['a@ext.test', 'b@ext.test'],
+            to: ['a@ext.test'],
             cc: ['c@ext.test'],
-            bcc: ['d@ext.test'],
+            bcc: ['b@ext.test'],
+            composerTo: ['a@ext.test', 'b@ext.test'],
           },
         },
       ],
@@ -1510,8 +1511,8 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
       sourceMarkdown: 'Draft body',
       to: ['a@ext.test', 'b@ext.test'],
       cc: ['c@ext.test'],
-      bcc: ['d@ext.test'],
     });
+    expect(undone).not.toHaveProperty('bcc');
   });
 
   it('retrySendMessage preserves bcc alongside to and cc', async () => {

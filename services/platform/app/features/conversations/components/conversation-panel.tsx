@@ -31,7 +31,10 @@ import { useDocumentTitle } from '@/app/hooks/use-document-title';
 import { useThrottledScroll } from '@/app/hooks/use-throttled-scroll';
 import { backendErrorFromResponse } from '@/app/lib/backend/adapters';
 import { useT } from '@/lib/i18n/client';
-import { normalizeRecipientList } from '@/lib/shared/conversations/recipients';
+import {
+  normalizeRecipientList,
+  restoreComposerTo,
+} from '@/lib/shared/conversations/recipients';
 import { mailboxSideAddress } from '@/lib/shared/conversations/reply-from';
 import {
   hasReplyRecipient,
@@ -256,10 +259,14 @@ export function ConversationPanel({
   const effectiveCc = currentReplyDraft?.cc ?? [];
   const recipientsExpanded = currentReplyDraft?.expanded ?? false;
 
-  const replyAllAddresses = useMemo(() => {
-    if (!conversation || conversation.channel === 'api') return [];
+  const { replyAllToAddresses, replyAllAddresses } = useMemo(() => {
+    if (!conversation || conversation.channel === 'api') {
+      return { replyAllToAddresses: [], replyAllAddresses: [] };
+    }
     const latest = conversation.messages[conversation.messages.length - 1];
-    if (!latest) return [];
+    if (!latest) {
+      return { replyAllToAddresses: [], replyAllAddresses: [] };
+    }
     const mailbox = channelSourceOf(conversation, mailboxes).mailbox;
     const ourSide = mailboxSideAddress(
       isRecord(conversation.metadata) ? conversation.metadata : undefined,
@@ -272,10 +279,18 @@ export function ConversationPanel({
         ...(mailbox?.fromAddress ? [mailbox.fromAddress] : []),
       ].map((addr) => addr.trim().toLowerCase()),
     );
-    return normalizeRecipientList([
-      ...(latest.to ?? []),
-      ...(latest.cc ?? []),
-    ]).filter((addr) => !exclude.has(addr.toLowerCase()));
+    const latestLogicalTo = restoreComposerTo({
+      ...(latest.composerTo ? { composerTo: latest.composerTo } : {}),
+      to: latest.to,
+      bcc: latest.isCustomer ? [] : latest.bcc,
+    }).filter((addr) => !exclude.has(addr.toLowerCase()));
+    const extraCc = normalizeRecipientList(latest.cc ?? []).filter(
+      (addr) => !exclude.has(addr.toLowerCase()),
+    );
+    return {
+      replyAllToAddresses: latestLogicalTo,
+      replyAllAddresses: extraCc,
+    };
   }, [conversation, mailboxes, effectiveTo]);
 
   const updateReplyDraft = (
@@ -486,12 +501,11 @@ export function ConversationPanel({
               },
             }));
           }
-          // Wire Bcc (extra To from the previous send) is folded back into To
-          // so the composer shows everyone again without a Bcc field.
-          const restoredTo = normalizeRecipientList([
-            ...(to ?? []),
-            ...(bcc ?? []),
-          ]);
+          // Logical To from undo (composerTo, or wire To + Bcc on older rows).
+          const restoredTo = restoreComposerTo({
+            to,
+            bcc,
+          });
           const contactEmailLower = conversation?.contact.email
             ?.trim()
             .toLowerCase();
@@ -835,6 +849,7 @@ export function ConversationPanel({
                         cc: next,
                       }))
                     }
+                    replyAllToAddresses={replyAllToAddresses}
                     replyAllAddresses={replyAllAddresses}
                     expanded={recipientsExpanded}
                     onExpandedChange={(expanded) =>

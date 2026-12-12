@@ -225,7 +225,7 @@ describe('createConversationFromEmail — whose mail it is [CONV-R7]', () => {
     });
   });
 
-  it('omits status so create can default a blocked From to spam [CONV-R15]', async () => {
+  it('omits status so create can default a blocked From to spam [CONV-R24]', async () => {
     const { ctx, mutations } = recordingCtx();
     await createConversationFromEmail(ctx, {
       organizationId: ORG,

@@ -621,7 +621,8 @@ subject.
   as spam** (`conversations.header.markAsSpam` or bulk **Mark as spam**) →
   The row moves to **Spam**. Seed (or sync) a *new* inbound message from the
   same address with a fresh Message-ID and no `In-Reply-To` / `References` to
-  the first thread → It lands under **Spam**, not **Open**. **Reopen** the
+  the first thread, and do not force its status to **Open** → It lands under
+  **Spam**, not **Open**. **Reopen** the
   first conversation → A further new thread from that address lands under
   **Open**. A new thread from a different From stays open throughout. A reply
   that references the spam conversation stays on that conversation (does not

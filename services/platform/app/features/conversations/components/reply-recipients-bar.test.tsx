@@ -71,7 +71,8 @@ describe('ReplyRecipientsBar', () => {
     expect(onExpandedChange).toHaveBeenCalledWith(true);
   });
 
-  it('adds missing thread participants to CC and expands on Reply all', async () => {
+  it('adds missing thread To to To and CC extras to CC on Reply all', async () => {
+    const onToChange = vi.fn();
     const onCcChange = vi.fn();
     const onExpandedChange = vi.fn();
     const { user } = render(
@@ -79,8 +80,9 @@ describe('ReplyRecipientsBar', () => {
         organizationId="org-1"
         to={['alice@example.com']}
         cc={['bob@example.com']}
-        onToChange={vi.fn()}
+        onToChange={onToChange}
         onCcChange={onCcChange}
+        replyAllToAddresses={['extra@example.com']}
         replyAllAddresses={['BOB@example.com', 'carol@example.com']}
         expanded={false}
         onExpandedChange={onExpandedChange}
@@ -88,6 +90,10 @@ describe('ReplyRecipientsBar', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Reply all' }));
+    expect(onToChange).toHaveBeenCalledWith([
+      'alice@example.com',
+      'extra@example.com',
+    ]);
     expect(onCcChange).toHaveBeenCalledWith([
       'bob@example.com',
       'carol@example.com',

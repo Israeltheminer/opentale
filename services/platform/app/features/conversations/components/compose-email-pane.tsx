@@ -34,6 +34,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 
+import { useContact } from '@/app/features/contacts/hooks/queries';
 import { useMembers } from '@/app/features/settings/organization/hooks/queries';
 import { useOrgTeams } from '@/app/features/settings/teams/hooks/queries';
 import { AssigneeAvatar } from '@/app/features/tasks/components/assignee-avatar';
@@ -43,6 +44,10 @@ import { usePersistedState } from '@/app/hooks/use-persisted-state';
 import { useAuth } from '@/app/hooks/use-session-user';
 import { backendErrorFromResponse } from '@/app/lib/backend/adapters';
 import { useT } from '@/lib/i18n/client';
+import {
+  composeToWithContact,
+  consumeLegacyBccDraft,
+} from '@/lib/shared/conversations/recipients';
 
 import {
   useComposeEmailConversation,
@@ -194,6 +199,22 @@ function ComposeEmailDraft({
     `${draftPrefix}-cc`,
     EMPTY_RECIPIENTS,
   );
+  const selectedContact = useContact(contactId || undefined);
+  const composeTo = useMemo(
+    () => composeToWithContact(selectedContact?.email, toEmails),
+    [selectedContact?.email, toEmails],
+  );
+  const toEmailsRef = useRef(toEmails);
+  toEmailsRef.current = toEmails;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const merged = consumeLegacyBccDraft(
+      window.localStorage,
+      `${draftPrefix}-bcc`,
+      toEmailsRef.current,
+    );
+    if (merged !== undefined) setToEmails(merged);
+  }, [draftPrefix, setToEmails]);
   const [showCc, setShowCc] = useState(() => ccEmails.length > 0);
   // The chosen mailbox, by credential id. A draft from before one connector
   // could hold several mailboxes stored the connector slug under `-inbox`;
@@ -386,6 +407,13 @@ function ComposeEmailDraft({
     clearSubject();
     clearAssigneeUserId();
     clearAssigneeTeamId();
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`${draftPrefix}-bcc`);
+      } catch {
+        // Draft fields already cleared; leftover Bcc storage is best-effort.
+      }
+    }
   }, [
     clearContactId,
     clearToEmails,
@@ -396,6 +424,7 @@ function ComposeEmailDraft({
     clearSubject,
     clearAssigneeUserId,
     clearAssigneeTeamId,
+    draftPrefix,
   ]);
 
   const handleAssignChange = (value: string) => {
@@ -479,7 +508,7 @@ function ComposeEmailDraft({
     // Warn only for wire-visible addresses (first To + Cc). Extra To become
     // Bcc on the server and do not trigger the guard.
     if (
-      visibleRecipientList(toEmails, ccEmails).length >=
+      visibleRecipientList(composeTo, ccEmails).length >=
       VISIBLE_RECIPIENTS_GUARD_THRESHOLD
     ) {
       const decision = await new Promise<VisibleRecipientsGuardDecision>(
@@ -622,7 +651,7 @@ function ComposeEmailDraft({
                 />
               )}
 
-              <VisibleRecipientsBanner to={toEmails} cc={ccEmails} />
+              <VisibleRecipientsBanner to={composeTo} cc={ccEmails} />
 
               <SearchableSelect
                 label={t('compose.assignLabel')}
@@ -870,7 +899,7 @@ function ComposeEmailDraft({
       {guardPrompt && (
         <VisibleRecipientsGuardDialog
           open
-          to={toEmails}
+          to={composeTo}
           cc={ccEmails}
           onCancel={() => {
             const prompt = guardPrompt;

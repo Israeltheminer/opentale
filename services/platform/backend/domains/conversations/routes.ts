@@ -7,6 +7,7 @@ import { BULK_CONVERSATION_LIMIT } from '../../../lib/shared/conversations/bulk-
 import { hasBodyOrAttachments } from '../../../lib/shared/conversations/outbound-content.ts';
 import {
   isValidRecipientEmail,
+  MAX_COMPOSER_TO_RECIPIENTS,
   MAX_RECIPIENTS_PER_FIELD,
 } from '../../../lib/shared/conversations/recipients.ts';
 import { AppError } from '../../../lib/shared/errors/app-error';
@@ -131,6 +132,10 @@ const recipientEmailSchema = z
 const recipientListSchema = z
   .array(recipientEmailSchema)
   .max(MAX_RECIPIENTS_PER_FIELD);
+
+const composerToListSchema = z
+  .array(recipientEmailSchema)
+  .max(MAX_COMPOSER_TO_RECIPIENTS);
 
 /**
  * The Inbox connector filter, read from whichever key the caller sent. The
@@ -468,7 +473,7 @@ export function createConversationRoutes(deps: {
     const body = z
       .object({
         content: z.string().max(200_000),
-        to: recipientListSchema.min(1).optional(),
+        to: composerToListSchema.min(1).optional(),
         cc: recipientListSchema.optional(),
         bcc: recipientListSchema.optional(),
         sourceMarkdown: z.string().max(200_000).optional(),
@@ -508,7 +513,7 @@ export function createConversationRoutes(deps: {
     const body = z
       .object({
         contactId: z.string().min(1).max(64).optional(),
-        to: recipientListSchema.optional(),
+        to: composerToListSchema.optional(),
         cc: recipientListSchema.optional(),
         bcc: recipientListSchema.optional(),
         connectorName: z.string().min(1).max(128),

@@ -24,8 +24,13 @@ interface Statement {
 
 function txDouble(opts: { blocked?: string[]; contactEmail?: string | null }) {
   const statements: Statement[] = [];
+  const sourceByEmail = new Map<string, string | undefined>();
   const blocked = new Set(
-    (opts.blocked ?? []).map((e) => e.trim().toLowerCase()),
+    (opts.blocked ?? []).map((e) => {
+      const email = e.trim().toLowerCase();
+      sourceByEmail.set(email, undefined);
+      return email;
+    }),
   );
   const tag = (
     strings: TemplateStringsArray,
@@ -44,12 +49,25 @@ function txDouble(opts: { blocked?: string[]; contactEmail?: string | null }) {
     }
     if (text.startsWith('INSERT INTO app.conversation_blocked_senders')) {
       const email = typeof values[1] === 'string' ? values[1] : '';
+      const source = typeof values[4] === 'string' ? values[4] : undefined;
       blocked.add(email);
+      sourceByEmail.set(email, source);
       return Promise.resolve([]);
     }
     if (text.startsWith('DELETE FROM app.conversation_blocked_senders')) {
+      if (text.includes('source_conversation_id')) {
+        const conversationId = typeof values[1] === 'string' ? values[1] : '';
+        for (const [email, source] of sourceByEmail) {
+          if (source === conversationId) {
+            blocked.delete(email);
+            sourceByEmail.delete(email);
+          }
+        }
+        return Promise.resolve([]);
+      }
       const email = typeof values[1] === 'string' ? values[1] : '';
       blocked.delete(email);
+      sourceByEmail.delete(email);
       return Promise.resolve([]);
     }
     return Promise.resolve([]);
@@ -76,8 +94,8 @@ describe('normalizeBlockedSenderEmail', () => {
 });
 
 describe('customerEmailForSenderBlock', () => {
-  it('reads From on inbound and To on outbound', async () => {
-    const { tx } = txDouble({});
+  it('reads From on inbound; outbound uses the contact, never mailbox To', async () => {
+    const { tx } = txDouble({ contactEmail: 'Cust@Ex.COM' });
     await expect(
       customerEmailForSenderBlock(tx, {
         organizationId: ORG,
@@ -91,10 +109,18 @@ describe('customerEmailForSenderBlock', () => {
         organizationId: ORG,
         metadata: {
           from: [{ address: 'us@door.test' }],
-          to: [{ address: 'Cust@Ex.COM' }],
+          to: [{ address: 'support@mailbox.test' }],
         },
         direction: 'outbound',
         contactId: null,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      customerEmailForSenderBlock(tx, {
+        organizationId: ORG,
+        metadata: { to: [{ address: 'support@mailbox.test' }] },
+        direction: 'outbound',
+        contactId: 'ct_1',
       }),
     ).resolves.toBe('cust@ex.com');
   });
@@ -144,7 +170,7 @@ describe('block / unblock / isSenderBlocked', () => {
   });
 });
 
-describe('syncSenderBlockForStatusFlip [CONV-R15]', () => {
+describe('syncSenderBlockForStatusFlip [CONV-R24]', () => {
   it('blocks on enter spam and unblocks on leave', async () => {
     const { tx, blocked } = txDouble({});
     const meta = { from: [{ address: 'Alice@Ex.COM' }] };
@@ -173,6 +199,35 @@ describe('syncSenderBlockForStatusFlip [CONV-R15]', () => {
       now: 20,
     });
     expect(blocked.has('alice@ex.com')).toBe(false);
+  });
+
+  it('leaving spam lifts the block this conversation wrote after the contact changed', async () => {
+    const { tx, blocked } = txDouble({});
+    await syncSenderBlockForStatusFlip(tx, {
+      organizationId: ORG,
+      conversationId: 'c1',
+      from: 'open',
+      to: 'spam',
+      metadata: { from: [{ address: 'old@ex.com' }] },
+      direction: 'inbound',
+      contactId: null,
+      actorUserId: 'user_a',
+      now: 10,
+    });
+    expect(blocked.has('old@ex.com')).toBe(true);
+
+    await syncSenderBlockForStatusFlip(tx, {
+      organizationId: ORG,
+      conversationId: 'c1',
+      from: 'spam',
+      to: 'open',
+      metadata: { from: [{ address: 'new@ex.com' }] },
+      direction: 'inbound',
+      contactId: null,
+      actorUserId: 'user_a',
+      now: 20,
+    });
+    expect(blocked.has('old@ex.com')).toBe(false);
   });
 
   it('no-ops when the flip is not about spam or there is no From', async () => {
@@ -207,7 +262,7 @@ describe('syncSenderBlockForStatusFlip [CONV-R15]', () => {
   });
 });
 
-describe('resolveConversationCreateStatus [CONV-R15]', () => {
+describe('resolveConversationCreateStatus [CONV-R24]', () => {
   it('keeps an explicit status', async () => {
     const { tx } = txDouble({ blocked: ['alice@ex.com'] });
     await expect(

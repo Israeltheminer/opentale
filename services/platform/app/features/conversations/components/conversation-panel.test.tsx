@@ -701,6 +701,62 @@ describe('ConversationPanel — multi-recipient To and CC on reply', () => {
     );
   });
 
+  it('caps restored To at 51 when folding a long wire Bcc list', async () => {
+    const extras = Array.from(
+      { length: 60 },
+      (_, i) => `extra${String(i)}@ext.test`,
+    );
+    undone = {
+      sourceMarkdown: 'Reply draft',
+      to: ['carla@ext.test'],
+      bcc: extras,
+    };
+    await renderAndUndo();
+
+    const toPicker = await screen.findByTestId('reply-picker-to');
+    const restored = JSON.parse(
+      toPicker.getAttribute('data-emails') ?? '[]',
+    ) as string[];
+    expect(restored).toHaveLength(51);
+    expect(restored[0]).toBe('carla@ext.test');
+  });
+
+  it('Reply all puts extra composer To back in To, not only CC', async () => {
+    const queued = conversationFixture('c1').messages[0];
+    if (queued === undefined) {
+      throw new Error('fixture message missing');
+    }
+    conversation = {
+      ...conversationFixture('c1'),
+      messages: [
+        {
+          ...queued,
+          isCustomer: false,
+          to: ['carla@ext.test'],
+          cc: ['cc@ext.test'],
+          bcc: ['second@ext.test'],
+          composerTo: ['carla@ext.test', 'second@ext.test'],
+        },
+      ],
+    };
+    const view = render(
+      <ConversationPanel
+        selectedConversationId="c1"
+        onSelectedConversationChange={vi.fn()}
+      />,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: 'Reply all' }));
+    expect(screen.getByTestId('reply-picker-to')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['carla@ext.test', 'second@ext.test']),
+    );
+    expect(screen.getByTestId('reply-picker-cc')).toHaveAttribute(
+      'data-emails',
+      JSON.stringify(['cc@ext.test']),
+    );
+  });
+
   it('folds wire Bcc back into To when undoing a queued multi-recipient reply', async () => {
     undone = {
       sourceMarkdown: 'Reply draft',

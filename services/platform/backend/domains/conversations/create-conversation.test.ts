@@ -87,7 +87,7 @@ describe('createConversation', () => {
     ]);
   });
 
-  test('omitted status becomes spam when the inbound From is blocked [CONV-R15]', async () => {
+  test('omitted status becomes spam when the inbound From is blocked [CONV-R24]', async () => {
     const capture: InsertCapture[] = [];
     await createConversation(
       fakeTx(capture, { blocked: ['junk@spam.example'] }),

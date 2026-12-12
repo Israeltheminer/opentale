@@ -54,6 +54,11 @@ vi.mock('../hooks/queries', () => ({
   }),
 }));
 
+vi.mock('@/app/features/contacts/hooks/queries', () => ({
+  useContact: (id?: string) =>
+    id ? { email: 'contact@example.com', _id: id } : null,
+}));
+
 const generateUploadUrlMock = vi.hoisted(() =>
   vi.fn(async (_args: Record<string, unknown>) => '/api/app/files/upload'),
 );
@@ -731,6 +736,15 @@ describe('ComposeEmailPane — a send in flight', () => {
     expect(persisted.has(`${DRAFT}-subject`)).toBe(false);
     expect(persisted.has(`${DRAFT}-contact`)).toBe(false);
     expect(persisted.get(`${DRAFT}-mailbox`) ?? '').toBe('');
+  });
+
+  it('warns when a selected contact plus CC are wire-visible, even with no extra To', async () => {
+    const view = renderCompose();
+    await view.user.click(
+      screen.getByRole('button', { name: 'Add CC recipients' }),
+    );
+    await view.user.click(screen.getByRole('button', { name: 'Seed CC' }));
+    expect(screen.getByText('2 visible recipients in To/CC')).toBeVisible();
   });
 
   it('toggles CC picker only, does not warn for multi-To alone, warns for To+CC, and sends without a BCC field', async () => {

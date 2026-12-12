@@ -21,8 +21,11 @@ export function normalizeBlockedSenderEmail(
 }
 
 /**
- * The customer address a conversation carries for the block list: metadata
- * From on inbound / To on outbound, else the linked contact's email.
+ * The customer address a conversation carries for the block list.
+ *
+ * Inbound: metadata From, else the linked contact. Outbound Compose stamps
+ * `metadata.to` with the *mailbox* (see `inboundRecipientAddress`); the
+ * customer is the linked contact only — never that mailbox.
  */
 export async function customerEmailForSenderBlock(
   tx: TransactionSql,
@@ -33,12 +36,14 @@ export async function customerEmailForSenderBlock(
     contactId: string | null;
   },
 ): Promise<string | undefined> {
-  const fromMetadata = contactEmailFromConversationMetadata(
-    args.metadata,
-    args.direction === 'outbound' ? 'outbound' : 'inbound',
-  );
-  const normalized = normalizeBlockedSenderEmail(fromMetadata);
-  if (normalized !== undefined) return normalized;
+  if (args.direction !== 'outbound') {
+    const fromMetadata = contactEmailFromConversationMetadata(
+      args.metadata,
+      'inbound',
+    );
+    const normalized = normalizeBlockedSenderEmail(fromMetadata);
+    if (normalized !== undefined) return normalized;
+  }
   if (!args.contactId) return undefined;
   const rows = await tx<{ email: string | null }[]>`
     SELECT email FROM app.contacts
@@ -102,6 +107,19 @@ export async function unblockSender(
   `;
 }
 
+/** Lift every block this conversation wrote, even if its contact later changed. */
+export async function unblockSendersFromConversation(
+  tx: TransactionSql,
+  organizationId: string,
+  conversationId: string,
+): Promise<void> {
+  await tx`
+    DELETE FROM app.conversation_blocked_senders
+    WHERE org_id = ${organizationId}
+      AND source_conversation_id = ${conversationId}
+  `;
+}
+
 /**
  * Keep the block list in step with a status flip: into spam upserts the
  * customer address; out of spam deletes it. No address → no-op.
@@ -124,15 +142,14 @@ export async function syncSenderBlockForStatusFlip(
   const leftSpam = args.from === 'spam' && args.to !== 'spam';
   if (!enteredSpam && !leftSpam) return;
 
-  const email = await customerEmailForSenderBlock(tx, {
-    organizationId: args.organizationId,
-    metadata: args.metadata,
-    direction: args.direction,
-    contactId: args.contactId,
-  });
-  if (email === undefined) return;
-
   if (enteredSpam) {
+    const email = await customerEmailForSenderBlock(tx, {
+      organizationId: args.organizationId,
+      metadata: args.metadata,
+      direction: args.direction,
+      contactId: args.contactId,
+    });
+    if (email === undefined) return;
     await blockSender(tx, {
       organizationId: args.organizationId,
       email,
@@ -142,7 +159,21 @@ export async function syncSenderBlockForStatusFlip(
     });
     return;
   }
-  await unblockSender(tx, args.organizationId, email);
+
+  await unblockSendersFromConversation(
+    tx,
+    args.organizationId,
+    args.conversationId,
+  );
+  const email = await customerEmailForSenderBlock(tx, {
+    organizationId: args.organizationId,
+    metadata: args.metadata,
+    direction: args.direction,
+    contactId: args.contactId,
+  });
+  if (email !== undefined) {
+    await unblockSender(tx, args.organizationId, email);
+  }
 }
 
 /**
