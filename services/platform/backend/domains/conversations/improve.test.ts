@@ -255,6 +255,57 @@ describe('improveConversationMessage and the writer’s limits', () => {
     );
   });
 
+  it('uses the chat model after every OpenRouter target fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.runQuery.mockResolvedValueOnce({
+      status: 'active',
+      authMethod: 'env',
+    });
+    mocks.modelCall
+      .mockRejectedValueOnce(new Error('rate limited 429'))
+      .mockRejectedValueOnce(new Error('upstream 503'));
+
+    await expect(improveConversationMessage(SQL, ARGS)).resolves.toEqual({
+      improvedMessage: 'Hello, and thank you for writing.',
+    });
+
+    expect(mocks.resolveDirectModel).toHaveBeenCalledWith(
+      expect.anything(),
+      'org-1',
+      null,
+      'user-1',
+    );
+    expect(mocks.modelCall).toHaveBeenCalledTimes(3);
+    expect(mocks.createBuilderModel).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        target: { providerSlug: 'openai', modelId: 'gpt-5-mini' },
+      }),
+    );
+  });
+
+  it('does not call the chat model again when it is an OpenRouter target that already failed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.runQuery.mockResolvedValueOnce({
+      status: 'active',
+      authMethod: 'env',
+    });
+    mocks.resolveDirectModel.mockResolvedValue({
+      target: {
+        providerSlug: 'openrouter',
+        modelId: 'google/gemma-4-26b-a4b-it',
+      },
+    });
+    mocks.modelCall.mockRejectedValue(new Error('rate limited 429'));
+
+    await expect(improveConversationMessage(SQL, ARGS)).rejects.toMatchObject({
+      code: 'IMPROVE_FAILED',
+      status: 502,
+    });
+    expect(mocks.modelCall).toHaveBeenCalledTimes(2);
+  });
+
   it('stops immediately on BUDGET_EXCEEDED without calling OpenRouter fallback', async () => {
     mocks.runQuery.mockResolvedValueOnce({
       status: 'active',

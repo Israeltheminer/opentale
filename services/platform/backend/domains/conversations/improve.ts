@@ -86,6 +86,12 @@ export const DEFAULT_IMPROVE_FALLBACK_MODEL_ID = 'google/gemma-4-26b-a4b-it';
  * room to spare. */
 const IMPROVE_CALL_MAX_MS = IMPROVE_TIMEOUT_MS + 60_000;
 
+function improveTargetKey(
+  target: Pick<BuilderModelTarget, 'providerSlug' | 'modelId'>,
+): string {
+  return `${target.providerSlug}/${target.modelId}`;
+}
+
 /** Ordered OpenRouter targets for Inbox Improve: free primary + paid fallback. */
 export function getOpenRouterImproveTargets(): BuilderModelTarget[] {
   const primaryId =
@@ -209,16 +215,28 @@ export async function improveConversationMessage(
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), IMPROVE_TIMEOUT_MS);
 
+  const fail = (error?: unknown): never => {
+    if (error instanceof ConversationError) throw error;
+    console.error('[improveConversationMessage] model call failed:', error);
+    throw new ConversationError(
+      'IMPROVE_FAILED',
+      deadline.signal.aborted
+        ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
+        : 'The AI provider could not rewrite the message — try again',
+      502,
+    );
+  };
+
   try {
     const openRouterRow: unknown = await ctx.runQuery(
       internal.provider_credentials.queries.getDefaultCredentialInternal,
       { organizationId: args.organizationId, providerSlug: 'openrouter' },
     );
+    const triedTargets = new Set<string>();
     if (directActiveCredential(openRouterRow) !== null) {
-      const targets = getOpenRouterImproveTargets();
-      let lastError: unknown;
-      for (const target of targets) {
+      for (const target of getOpenRouterImproveTargets()) {
         if (deadline.signal.aborted) break;
+        triedTargets.add(improveTargetKey(target));
         try {
           return await runImproveAttempt(
             sql,
@@ -235,25 +253,14 @@ export async function improveConversationMessage(
           ) {
             throw error;
           }
-          lastError = error;
           console.warn(
             `[improveConversationMessage] target ${target.providerSlug}/${target.modelId} failed:`,
             logDetail(error),
           );
         }
       }
-      if (lastError instanceof ConversationError) throw lastError;
-      console.error(
-        '[improveConversationMessage] model call failed:',
-        lastError,
-      );
-      throw new ConversationError(
-        'IMPROVE_FAILED',
-        deadline.signal.aborted
-          ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
-          : 'The AI provider could not rewrite the message — try again',
-        502,
-      );
+      // The shared deadline already fired. Another model cannot finish in time.
+      if (deadline.signal.aborted) return fail();
     }
 
     const preferred: PreferredChatModel | null = await ctx.runQuery(
@@ -279,6 +286,8 @@ export async function improveConversationMessage(
             409,
           );
     }
+    // OpenRouter already tried this exact model and it failed.
+    if (triedTargets.has(improveTargetKey(picked.target))) return fail();
     try {
       return await runImproveAttempt(
         sql,
@@ -289,15 +298,7 @@ export async function improveConversationMessage(
         deadline,
       );
     } catch (error) {
-      if (error instanceof ConversationError) throw error;
-      console.error('[improveConversationMessage] model call failed:', error);
-      throw new ConversationError(
-        'IMPROVE_FAILED',
-        deadline.signal.aborted
-          ? `The rewrite took longer than ${Math.round(IMPROVE_TIMEOUT_MS / 1000)}s — try again`
-          : 'The AI provider could not rewrite the message — try again',
-        502,
-      );
+      return fail(error);
     }
   } finally {
     clearTimeout(timer);
