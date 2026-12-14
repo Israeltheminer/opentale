@@ -78,6 +78,7 @@ interface HarnessOptions {
     id: string;
     name: string;
     isDefault: boolean;
+    smtpOnly?: boolean;
     mailSyncInboundSince?: number;
     mailSyncOutboundSince?: number;
   }>;
@@ -1328,6 +1329,36 @@ describe('syncMailbox over multiple credentials', () => {
     expect(calls[0]?.credentialRef).toBe('cred_only');
     // No position yet: a first pass from its seven-day window.
     expect(calls[0]?.input).toEqual({ limit: 11, after: NOW - 7 * DAY });
+  });
+
+  it('skips SMTP-only credentials without failing IMAP sync', async () => {
+    const { ctx, calls } = harness(
+      mailbox([{ uid: '1', receivedAt: NOW - 1000 }]),
+      {
+        credentials: [
+          { id: 'cred_imap', name: 'General Support', isDefault: true },
+          {
+            id: 'cred_smtp_only',
+            name: 'Activ Outbound',
+            isDefault: false,
+            smtpOnly: true,
+          },
+        ],
+      },
+    );
+
+    const result = await syncMailbox(ctx, {
+      organizationId: 'org',
+      connectorSlug: 'imap-smtp',
+      limit: 10,
+      includeSent: false,
+      mode: 'live',
+    });
+
+    const listCalls = calls.filter((call) => call.action === 'list_messages');
+    expect(listCalls).toHaveLength(1);
+    expect(listCalls[0]?.credentialRef).toBe('cred_imap');
+    expect(result.mailboxes.map((m) => m.mailbox)).toEqual(['General Support']);
   });
 });
 

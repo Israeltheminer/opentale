@@ -21,15 +21,21 @@ configFields:
   - key: imapHost
     label: IMAP server
     type: string
-    required: true
-    description: Hostname of the IMAP server, e.g. imap.example.com.
+    required: false
+    description: >-
+      Hostname of the IMAP server, e.g. imap.example.com. Leave blank for an
+      SMTP-only outbound relay (e.g. Resend).
     i18n:
       de:
         label: 'IMAP-Server'
-        description: 'Hostname des IMAP-Servers, etwa imap.example.com.'
+        description: >-
+          Hostname des IMAP-Servers, etwa imap.example.com. Leer lassen für
+          einen reinen ausgehenden SMTP-Relay (z. B. Resend).
       fr:
         label: 'Serveur IMAP'
-        description: 'Nom d’hôte du serveur IMAP, par exemple imap.example.com.'
+        description: >-
+          Nom d’hôte du serveur IMAP, par exemple imap.example.com. Laisser
+          vide pour un relais SMTP sortant uniquement (ex. Resend).
   - key: imapPort
     label: IMAP port
     type: number

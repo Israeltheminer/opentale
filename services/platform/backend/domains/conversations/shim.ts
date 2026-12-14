@@ -574,6 +574,11 @@ export function conversationShimHandlers(
           name: row.name,
           isDefault: row.isDefault,
           config: row.config,
+          ...(args.connectorSlug === 'imap-smtp' &&
+          (typeof row.config?.imapHost !== 'string' ||
+            row.config.imapHost.trim() === '')
+            ? { smtpOnly: true }
+            : {}),
           mailSyncInboundSince: row.mailSyncInboundSince,
           mailSyncOutboundSince: row.mailSyncOutboundSince,
           mailSyncEdges: row.mailSyncEdges,

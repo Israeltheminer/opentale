@@ -357,14 +357,17 @@ export function mailboxConfigFromCredential(
 
   // The mail servers travel with the credential as non-secret config fields
   // (the connector declares them), never as a secret and never guessed: there
-  // is no safe default host for someone else's mail.
+  // is no safe default host for someone else's mail. Outbound-only SMTP relays
+  // (e.g. Resend) may omit `imapHost` when only `send` is used.
   const imapHost = configString(ctx, 'imapHost');
   const smtpHost = configString(ctx, 'smtpHost');
-  if (imapHost === '' || smtpHost === '') {
+  if (smtpHost === '' || (action !== 'send' && imapHost === '')) {
     throw refuse(
       'CREDENTIAL_UNRESOLVED',
       action,
-      'this mailbox credential names no IMAP / SMTP server',
+      action !== 'send' && imapHost === ''
+        ? 'this mailbox credential names no IMAP server'
+        : 'this mailbox credential names no IMAP / SMTP server',
       'set the IMAP and SMTP servers on the credential in Settings → Connectors',
     );
   }
@@ -385,6 +388,7 @@ export function mailboxConfigFromCredential(
     action,
   );
   const pinnedSent = configString(ctx, 'sentMailbox');
+  const configuredFrom = configString(ctx, 'fromAddress');
 
   return {
     imap: {
@@ -402,8 +406,12 @@ export function mailboxConfigFromCredential(
       password: useSeparateSmtp ? smtpPassword : password,
     },
     // A mailbox login is normally the address itself; when it is a bare
-    // account name the server's own domain is the only sender it can be.
-    from: user.includes('@') ? user : `${user}@${imapHost}`,
+    // account name (e.g. Resend's "resend") use fromAddress or the server host.
+    from: user.includes('@')
+      ? user
+      : configuredFrom !== ''
+        ? configuredFrom
+        : `${user}@${imapHost || smtpHost}`,
     ...(pinnedSent !== '' && { sentMailbox: pinnedSent }),
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
     socketTimeoutMs: SOCKET_TIMEOUT_MS,

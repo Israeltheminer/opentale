@@ -1081,6 +1081,25 @@ describe('mailbox configuration', () => {
       mailboxConfigFromCredential(context({ config: {} }), 'send'),
     ).toThrowError(expect.objectContaining({ code: 'CREDENTIAL_UNRESOLVED' }));
   });
+
+  it('allows an SMTP-only credential for send while refusing IMAP actions', () => {
+    const smtpOnlyCtx = context({
+      config: { smtpHost: 'smtp.resend.com', smtpPort: 465 },
+      username: 'resend',
+      password: 're_test_password',
+    });
+    const sendConfig = mailboxConfigFromCredential(smtpOnlyCtx, 'send');
+    expect(sendConfig.smtp).toMatchObject({
+      host: 'smtp.resend.com',
+      port: 465,
+      secure: true,
+      user: 'resend',
+      password: 're_test_password',
+    });
+    expect(() =>
+      mailboxConfigFromCredential(smtpOnlyCtx, 'list_messages'),
+    ).toThrowError(expect.objectContaining({ code: 'CREDENTIAL_UNRESOLVED' }));
+  });
 });
 
 describe('mailbox selection', () => {
