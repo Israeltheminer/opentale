@@ -54,6 +54,7 @@ import {
   useGenerateUploadUrl,
 } from '../hooks/mutations';
 import { useEmailConnectors } from '../hooks/queries';
+import { useAvailableEmailSenders } from '../hooks/use-available-email-senders';
 import {
   beginComposeSend,
   settleComposeSend,
@@ -94,6 +95,8 @@ const TEAM_PREFIX = 'team:';
 const PEOPLE_HEADER = '__people_header__';
 const TEAM_HEADER = '__team_header__';
 const UNASSIGN_TEAM = '__unassign_team__';
+const FROM_YOUR_HEADER = '__from_your_header__';
+const FROM_SHARED_HEADER = '__from_shared_header__';
 
 /** Stable module-level empty array for `usePersistedState` initial values. */
 const EMPTY_RECIPIENTS: string[] = [];
@@ -175,6 +178,8 @@ function ComposeEmailDraft({
     error: connectorsError,
     retry: retryConnectors,
   } = useEmailConnectors(organizationId);
+  const { senders: availableSenders } =
+    useAvailableEmailSenders(organizationId);
   const { mutateAsync: composeEmail } = useComposeEmailConversation({
     errorToast: false,
   });
@@ -366,6 +371,87 @@ function ComposeEmailDraft({
     clearSenderAddress,
   ]);
 
+  const hasVerifiedSenders = useMemo(
+    () =>
+      availableSenders.some((s) => s.kind === 'user' || s.kind === 'shared'),
+    [availableSenders],
+  );
+
+  const selectedVerifiedSender = useMemo(() => {
+    if (!hasVerifiedSenders) return null;
+    const normalized = senderAddress.trim().toLowerCase();
+    if (!normalized) return null;
+    return (
+      availableSenders.find(
+        (s) =>
+          s.credentialId === mailboxId &&
+          s.address.toLowerCase() === normalized,
+      ) ??
+      availableSenders.find((s) => s.address.toLowerCase() === normalized) ??
+      null
+    );
+  }, [hasVerifiedSenders, availableSenders, mailboxId, senderAddress]);
+
+  // Auto-select the user's own verified email when opening a fresh draft.
+  useEffect(() => {
+    if (!hasVerifiedSenders || connectorsLoading || connectorsError) return;
+    if (selectedVerifiedSender || senderAddress.trim() !== '') return;
+    const preferred =
+      availableSenders.find((s) => s.kind === 'user') ??
+      (availableSenders.length === 1 ? availableSenders[0] : undefined);
+    if (!preferred) return;
+    setMailboxId(preferred.credentialId);
+    setSenderAddress(preferred.address);
+  }, [
+    hasVerifiedSenders,
+    connectorsLoading,
+    connectorsError,
+    selectedVerifiedSender,
+    senderAddress,
+    availableSenders,
+    setMailboxId,
+    setSenderAddress,
+  ]);
+
+  const fromOptions = useMemo<SearchableSelectOption[]>(() => {
+    if (!hasVerifiedSenders) return [];
+    const options: SearchableSelectOption[] = [];
+    const userSenders = availableSenders.filter((s) => s.kind === 'user');
+    const otherSenders = availableSenders.filter((s) => s.kind !== 'user');
+    if (userSenders.length > 0) {
+      options.push({
+        value: FROM_YOUR_HEADER,
+        label: t('compose.fromYourSection'),
+        isSectionHeader: true,
+      });
+      for (const sender of userSenders) {
+        options.push({
+          value: `${sender.credentialId}::${sender.address}`,
+          label: sender.address,
+          labelBadge: (
+            <Badge variant="outline" className="text-[10px]">
+              {t('compose.fromYouBadge')}
+            </Badge>
+          ),
+        });
+      }
+    }
+    if (otherSenders.length > 0) {
+      options.push({
+        value: FROM_SHARED_HEADER,
+        label: t('compose.fromSharedSection'),
+        isSectionHeader: true,
+      });
+      for (const sender of otherSenders) {
+        options.push({
+          value: `${sender.credentialId}::${sender.address}`,
+          label: sender.label,
+        });
+      }
+    }
+    return options;
+  }, [hasVerifiedSenders, availableSenders, t]);
+
   // Sender is an OVERRIDE over the inbox's configured address: empty means "use
   // the inbox default", so switching inbox (which clears the override) falls
   // back cleanly without an effect that could clobber a restored override.
@@ -374,18 +460,30 @@ function ComposeEmailDraft({
   // Only the local part is editable; the domain is fixed to the inbox's and
   // shown as a badge, so the address can never leave the verified domain.
   const senderLocalPart = senderInputValue.replace(/@.*/, '');
-  const effectiveSender = senderAddress.trim() || senderDefault;
-  const dynamicSender = supportsDynamicSender(selectedConnector);
+  const effectiveSender = hasVerifiedSenders
+    ? (selectedVerifiedSender?.address ?? '')
+    : senderAddress.trim() || senderDefault;
+  const dynamicSender =
+    !hasVerifiedSenders && supportsDynamicSender(selectedConnector);
   const senderDomain = senderDefault ? emailDomain(senderDefault) : '';
-  const senderValid =
-    !dynamicSender || isSenderAddressValid(effectiveSender, senderDomain);
+  const senderValid = hasVerifiedSenders
+    ? Boolean(selectedVerifiedSender)
+    : !dynamicSender || isSenderAddressValid(effectiveSender, senderDomain);
 
-  const hasEmailConnector = emailConnectors.length > 0;
+  const effectiveConnector = selectedVerifiedSender
+    ? {
+        credentialId: selectedVerifiedSender.credentialId,
+        slug: selectedVerifiedSender.connectorSlug,
+      }
+    : selectedConnector;
+
+  const hasEmailConnector =
+    emailConnectors.length > 0 || availableSenders.length > 0;
   const hasRecipients = Boolean(contactId || toEmails.length > 0);
   const canSend = Boolean(
     !connectorsError &&
     hasRecipients &&
-    selectedConnector &&
+    effectiveConnector &&
     subject.trim() &&
     hasEmailConnector &&
     senderValid,
@@ -394,6 +492,16 @@ function ComposeEmailDraft({
   const handleInboxChange = (credentialId: string) => {
     setMailboxId(credentialId);
     clearSenderAddress();
+  };
+
+  const handleVerifiedSenderChange = (encoded: string) => {
+    if (encoded === FROM_YOUR_HEADER || encoded === FROM_SHARED_HEADER) return;
+    const sep = encoded.indexOf('::');
+    if (sep === -1) return;
+    const nextCredId = encoded.slice(0, sep);
+    const nextAddress = encoded.slice(sep + 2);
+    setMailboxId(nextCredId);
+    setSenderAddress(nextAddress);
   };
 
   const clearDraftFields = useCallback(() => {
@@ -503,7 +611,7 @@ function ComposeEmailDraft({
     if (connectorsError) {
       throw new Error(t('compose.emailConnectorReadError'));
     }
-    if (!hasRecipients || !selectedConnector || !subject.trim()) return;
+    if (!hasRecipients || !effectiveConnector || !subject.trim()) return;
 
     // Warn only for wire-visible addresses (first To + Cc). Extra To become
     // Bcc on the server and do not trigger the guard.
@@ -544,16 +652,18 @@ function ComposeEmailDraft({
           ...(contactId ? { contactId } : {}),
           ...(toEmails.length > 0 ? { to: toEmails } : {}),
           ...(ccEmails.length > 0 ? { cc: ccEmails } : {}),
-          connectorName: selectedConnector.slug,
-          credentialId: selectedConnector.credentialId,
+          connectorName: effectiveConnector.slug,
+          credentialId: effectiveConnector.credentialId,
           subject: subject.trim(),
           content: message,
           ...(sourceMarkdown ? { sourceMarkdown } : {}),
           ...(assigneeUserId ? { assigneeUserId } : {}),
           ...(assigneeTeamId ? { assigneeTeamId } : {}),
-          ...(dynamicSender && effectiveSender
-            ? { from: effectiveSender }
-            : {}),
+          ...(hasVerifiedSenders && selectedVerifiedSender
+            ? { from: selectedVerifiedSender.address }
+            : dynamicSender && effectiveSender
+              ? { from: effectiveSender }
+              : {}),
           ...(uploaded?.length ? { attachments: uploaded } : {}),
         });
         toast({ title: t('compose.sent'), variant: 'success' });
@@ -791,6 +901,23 @@ function ComposeEmailDraft({
                     </Button>
                   ) : null}
                 </Alert>
+              ) : hasVerifiedSenders ? (
+                <SearchableSelect
+                  label={t('compose.fromLabel')}
+                  required
+                  value={
+                    selectedVerifiedSender
+                      ? `${selectedVerifiedSender.credentialId}::${selectedVerifiedSender.address}`
+                      : null
+                  }
+                  onValueChange={handleVerifiedSenderChange}
+                  disabled={isSending}
+                  options={fromOptions}
+                  placeholder={t('compose.fromPlaceholder')}
+                  searchPlaceholder={t('compose.fromSearch')}
+                  emptyText={t('compose.fromEmpty')}
+                  aria-label={t('compose.fromLabel')}
+                />
               ) : (
                 <>
                   {emailConnectors.length > 1 && (

@@ -34,6 +34,7 @@ import { createAuditLog } from '../audit_logs/service.ts';
 import { pgAutomationPositions } from '../automations/positions.ts';
 import { resolveConnectorCredential } from '../connector_credentials/service.ts';
 import { draftReplyToConversation } from '../conversations/draft.ts';
+import { loadVerifiedSendersForCredential } from '../conversations/senders.ts';
 import { conversationShimHandlers } from '../conversations/shim.ts';
 import {
   listUntriagedConversations,
@@ -310,6 +311,8 @@ function assembleConnectorHost(sql: Sql): void {
     // files domain refuses a ref outside the org before any byte moves.
     mailAttachments: ({ organizationId, storageRef }) =>
       getOrgBlobBytes(sql, organizationId, storageRef),
+    mailVerifiedSenders: ({ organizationId, credentialId }) =>
+      loadVerifiedSendersForCredential(sql, { organizationId, credentialId }),
     // Every HTTP step's call draws from its organization's budget.
     http: {
       budget: {

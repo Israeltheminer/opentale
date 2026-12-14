@@ -57,6 +57,12 @@ compose:
   inboxLabel: Postfach
   inboxPlaceholder: Postfach auswählen
   fromLabel: Absender
+  fromPlaceholder: Absenderadresse auswählen
+  fromSearch: Absenderadressen suchen
+  fromEmpty: Keine Absenderadressen verfügbar
+  fromYourSection: Deine E-Mail
+  fromSharedSection: Geteilte & Postfach-Adressen
+  fromYouBadge: Du
   fromDomainHint: Beliebige Adresse unter {domain}
   fromLocalPlaceholder: support
   from: 'Absender: {from}'

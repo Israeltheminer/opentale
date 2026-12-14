@@ -20,6 +20,7 @@ import {
   connectorCredentialAdapter,
 } from '../credential-adapter';
 import { useConnectorCredentials, useConnectors } from '../hooks/queries';
+import { EmailSendersSection } from './email-senders-section';
 import { OauthAppsCard } from './oauth-apps-card';
 
 /**
@@ -179,11 +180,17 @@ export function ConnectorsSettings({
       {/* Where consent goes is org security config — admin/owner only,
           like SSO; developers keep the credential table above. */}
       {ability.can('write', 'orgSettings') && (
-        <OauthAppsCard
-          organizationId={organizationId}
-          connectors={connectorsQuery.data ?? []}
-          catalogLoading={connectorsQuery.isLoading}
-        />
+        <>
+          <EmailSendersSection
+            organizationId={organizationId}
+            credentials={credentialsQuery.data ?? []}
+          />
+          <OauthAppsCard
+            organizationId={organizationId}
+            connectors={connectorsQuery.data ?? []}
+            catalogLoading={connectorsQuery.isLoading}
+          />
+        </>
       )}
     </SettingsPage>
   );

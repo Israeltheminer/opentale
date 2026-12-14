@@ -58,6 +58,12 @@ compose:
   inboxLabel: Boîte
   inboxPlaceholder: Sélectionne une boîte
   fromLabel: Expéditeur
+  fromPlaceholder: Sélectionner une adresse d’expéditeur
+  fromSearch: Rechercher des adresses d’expéditeur
+  fromEmpty: Aucune adresse d’expéditeur disponible
+  fromYourSection: Ton e-mail
+  fromSharedSection: Adresses partagées et boîtes
+  fromYouBadge: Toi
   fromDomainHint: N'importe quelle adresse sur {domain}
   fromLocalPlaceholder: support
   from: 'Expéditeur : {from}'

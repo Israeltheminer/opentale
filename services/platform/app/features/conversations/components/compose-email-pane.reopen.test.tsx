@@ -56,6 +56,14 @@ vi.mock('../hooks/queries', () => ({
   }),
 }));
 
+vi.mock('../hooks/use-available-email-senders', () => ({
+  useAvailableEmailSenders: () => ({
+    senders: [],
+    isLoading: false,
+    error: undefined,
+  }),
+}));
+
 vi.mock('../hooks/mutations', () => ({
   useComposeEmailConversation: () => ({
     mutateAsync: composeMock,

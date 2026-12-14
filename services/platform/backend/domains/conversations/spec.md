@@ -245,6 +245,19 @@ threads are unchanged. `CONV-R15` is the API mirror-close rule, not this.
   from that address with a fresh Message-ID lands in Spam. She reopens the first
   thread; a further new mail from that address lands in Open.
 
+## Outbound sender verification
+
+### CONV-R25 · A member sends as themselves only on a verified domain or address
+
+When an organization registers and verifies a sending domain (such as `activ.ng`) against an
+active SMTP mailbox, any member whose Tale account email is on that domain can pick and send
+from their own address. Shared verified addresses (such as `admin@activ.ng`) are available to
+any member who can compose, while sending from another teammate's personal address or an
+unverified domain is refused (`sender_not_allowed`).
+
+- **Example**: Israel (`israeliyanda@activ.ng`) belongs to an org with verified `activ.ng` and `admin@activ.ng` → he sees both in his From list and is refused if he tries `favourdowolemi@activ.ng`.
+- **Example**: Sam (`sam@gmail.com`) belongs to the same org → neither `sam@gmail.com` nor `israeliyanda@activ.ng` is offered, and sending as either is refused.
+
 ## Routing
 
 A routing rule names where a conversation arrives and who it goes to: a team, a person or

@@ -153,6 +153,35 @@ export const conversationReadAdapters: Record<string, ReadAdapter> = {
         }).then((body) => body.sources),
     };
   },
+  'conversations/queries:availableEmailSenders': (args, ctx) => {
+    const orgId = orgOf(args, ctx);
+    if (orgId === undefined) return null;
+    return {
+      queryKey: backendKey(orgId, 'conversation', 'available-senders'),
+      queryFn: () =>
+        backendFetch<{
+          senders: Array<{
+            address: string;
+            displayName?: string;
+            credentialId: string;
+            connectorSlug: string;
+            kind: 'user' | 'shared' | 'mailbox';
+            label: string;
+          }>;
+        }>('/conversations/senders', { orgId }).then((body) => body.senders),
+    };
+  },
+  'conversations/queries:listEmailSenders': (args, ctx) => {
+    const orgId = orgOf(args, ctx);
+    if (orgId === undefined) return null;
+    return {
+      queryKey: backendKey(orgId, 'conversation', 'email-senders'),
+      queryFn: () =>
+        backendFetch<{ senders: unknown[] }>('/conversations/email-senders', {
+          orgId,
+        }).then((body) => body.senders),
+    };
+  },
   'conversations/queries:approxCountConversationsByStatus': (args, ctx) => {
     const orgId = orgOf(args, ctx);
     if (orgId === undefined) return null;
@@ -371,6 +400,38 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
         `/conversations/messages/${encodeURIComponent(stringArg(args, 'messageId'))}/discard`,
         { orgId: requireOrg(args, ctx), body: {} },
       ),
+    invalidate: invalidateConversations,
+  },
+  'conversations/mutations:createEmailSender': {
+    run: (args, ctx) =>
+      backendFetch<{ sender: unknown }>('/conversations/email-senders', {
+        orgId: requireOrg(args, ctx),
+        body: {
+          credentialId: stringArg(args, 'credentialId'),
+          kind: stringArg(args, 'kind'),
+          value: stringArg(args, 'value'),
+          ...(typeof args.displayName === 'string' && args.displayName.trim()
+            ? { displayName: args.displayName.trim() }
+            : {}),
+          ...(typeof args.scope === 'string' ? { scope: args.scope } : {}),
+        },
+      }).then((body) => body.sender),
+    invalidate: invalidateConversations,
+  },
+  'conversations/mutations:verifyEmailSender': {
+    run: (args, ctx) =>
+      backendFetch<{ sender: unknown }>(
+        `/conversations/email-senders/${encodeURIComponent(stringArg(args, 'senderId'))}/verify`,
+        { orgId: requireOrg(args, ctx), body: {} },
+      ).then((body) => body.sender),
+    invalidate: invalidateConversations,
+  },
+  'conversations/mutations:deleteEmailSender': {
+    run: (args, ctx) =>
+      backendFetch<null>(
+        `/conversations/email-senders/${encodeURIComponent(stringArg(args, 'senderId'))}`,
+        { orgId: requireOrg(args, ctx), method: 'DELETE' },
+      ).then(() => null),
     invalidate: invalidateConversations,
   },
   // The composer's AI rewrite: one bounded model call on the door; nothing

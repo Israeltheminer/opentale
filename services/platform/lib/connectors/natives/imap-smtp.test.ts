@@ -20,6 +20,7 @@ import {
   type MailboxConfig,
   type MailboxQuery,
   type MailTransport,
+  type MailVerifiedSendersResolver,
   type OutboundMail,
   type SmtpSession,
 } from './imap-smtp';
@@ -220,11 +221,13 @@ function resolveAttachment(): MailAttachmentResolver & {
 function natives(
   transport: MailTransport,
   resolver: MailAttachmentResolver = resolveAttachment(),
+  resolveVerifiedSenders?: MailVerifiedSendersResolver,
 ) {
   return imapSmtpNatives({
     transport,
     resolveConfig: () => CONFIG,
     resolveAttachment: resolver,
+    ...(resolveVerifiedSenders !== undefined && { resolveVerifiedSenders }),
   });
 }
 
@@ -562,6 +565,27 @@ describe('send', () => {
     );
 
     expect(transport.log.sent[0]?.from).toBe('mailbox@example.com');
+  });
+
+  it('sends as a verified cross-domain sender linked to the credential', async () => {
+    const transport = stubTransport();
+    const resolveVerifiedSenders: MailVerifiedSendersResolver = async () => ({
+      domains: ['activ.ng'],
+      addresses: ['admin@other.ng'],
+    });
+    await natives(transport, resolveAttachment(), resolveVerifiedSenders)[
+      'imap-smtp.send'
+    ](
+      {
+        to: 'person@example.com',
+        from: 'israeliyanda@activ.ng',
+        subject: 'Hello',
+        text: 'Hi.',
+      },
+      context(),
+    );
+
+    expect(transport.log.sent[0]?.from).toBe('israeliyanda@activ.ng');
   });
 
   it('refuses a line break injected through from before opening a connection', async () => {

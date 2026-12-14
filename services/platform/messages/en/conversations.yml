@@ -56,6 +56,12 @@ compose:
   inboxLabel: Inbox
   inboxPlaceholder: Select an inbox
   fromLabel: From
+  fromPlaceholder: Select a sender address
+  fromSearch: Search sender addresses
+  fromEmpty: No sender addresses available
+  fromYourSection: Your email
+  fromSharedSection: Shared & mailbox addresses
+  fromYouBadge: You
   fromDomainHint: Any address at {domain}
   fromLocalPlaceholder: support
   from: 'From: {from}'

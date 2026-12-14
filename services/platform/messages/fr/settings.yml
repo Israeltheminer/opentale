@@ -442,6 +442,42 @@ connectors:
   vendorFilterLabel: Connector
   invalidPort: Saisis un port entier compris entre 1 et 65535.
   invalidEmailAddress: Saisis une adresse e-mail, par exemple support@example.com.
+  emailSenders:
+    title: Expéditeurs d’e-mails vérifiés
+    description: >-
+      Permets aux membres de l’équipe d’envoyer des e-mails depuis leur propre
+      adresse ou des adresses partagées via une boîte SMTP connectée.
+    noSmtpCredential: >-
+      Connecte d’abord des identifiants IMAP / SMTP actifs ci-dessus avant
+      d’ajouter des expéditeurs vérifiés.
+    kindLabel: Type
+    kindDomain: Domaine d’envoi
+    kindAddress: Adresse partagée
+    valueLabel: Domaine ou adresse
+    domainPlaceholder: activ.ng
+    addressPlaceholder: admin@activ.ng
+    credentialLabel: Boîte SMTP
+    credentialPlaceholder: Sélectionner une boîte SMTP
+    add: Ajouter un expéditeur
+    adding: Ajout en cours…
+    verify: Vérifier le DNS
+    verifying: Vérification…
+    delete: Supprimer
+    empty: Aucun domaine vérifié ni adresse partagée configurée pour l’instant.
+    status:
+      verified: Vérifié
+      pending: En attente
+      failed: Échec
+    domainHint: Les membres dont l’e-mail Tale correspond à @{domain} peuvent envoyer depuis leur propre adresse.
+    sharedHint: Disponible pour tous les membres autorisés à rédiger des e-mails.
+    created: Expéditeur ajouté. Clique sur Vérifier le DNS une fois l’enregistrement SPF actif.
+    verifiedToast: DNS de l’expéditeur vérifié.
+    verificationFailedToast: La vérification DNS n’a trouvé aucun enregistrement SPF valide.
+    deleted: Expéditeur supprimé.
+    createFailed: Impossible d’ajouter l’expéditeur
+    verifyFailed: Impossible de vérifier l’expéditeur
+    deleteFailed: Impossible de supprimer l’expéditeur
+    loadFailed: Impossible de charger les expéditeurs vérifiés.
   catalog:
     emptyBody: >-
       Ce déploiement ne fournit aucun fichier de connector. Vérifie que la

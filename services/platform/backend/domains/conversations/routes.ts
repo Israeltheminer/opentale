@@ -31,6 +31,13 @@ import {
   undoSendMessage,
 } from './send.ts';
 import {
+  createEmailSender,
+  deleteEmailSender,
+  listEmailSenders,
+  resolveAvailableSendersForUser,
+  verifyEmailSender,
+} from './senders.ts';
+import {
   addMessageToConversation,
   assignConversation,
   assignConversationTeam,
@@ -48,6 +55,7 @@ import {
   type ConversationViewer,
   updateConversation,
   viewerCanWrite,
+  viewerIsAdmin,
 } from './service.ts';
 
 /**
@@ -226,6 +234,103 @@ export function createConversationRoutes(deps: {
       WHERE org_id = ${c.get('orgId')} ORDER BY source LIMIT 100
     `;
     return c.json({ sources: rows.map((row) => row.source) });
+  });
+
+  app.get('/senders', async (c) => {
+    const senders = await resolveAvailableSendersForUser(deps.sql, {
+      organizationId: c.get('orgId'),
+      userId: c.get('sessionBundle').user.id,
+      userEmail: c.get('sessionBundle').user.email,
+    });
+    return c.json({ senders });
+  });
+
+  app.get('/email-senders', async (c) => {
+    if (!viewerIsAdmin(c.get('orgMember').role)) {
+      return c.json(
+        { error: 'FORBIDDEN', message: 'Only admins can manage email senders' },
+        403,
+      );
+    }
+    const senders = await listEmailSenders(deps.sql, c.get('orgId'));
+    return c.json({ senders });
+  });
+
+  app.post('/email-senders', async (c) => {
+    if (!viewerIsAdmin(c.get('orgMember').role)) {
+      return c.json(
+        { error: 'FORBIDDEN', message: 'Only admins can manage email senders' },
+        403,
+      );
+    }
+    const body = z
+      .object({
+        credentialId: z.string().min(1).max(128),
+        kind: z.enum(['domain', 'address']),
+        value: z.string().min(1).max(320),
+        displayName: z.string().max(200).optional(),
+        scope: z.enum(['org', 'self']).optional(),
+        ownerUserId: z.string().max(128).optional(),
+      })
+      .safeParse(await c.req.json());
+    if (!body.success) return invalidBodyResponse(c, body.error);
+    try {
+      const sender = await createEmailSender(deps.sql, {
+        organizationId: c.get('orgId'),
+        credentialId: body.data.credentialId,
+        kind: body.data.kind,
+        value: body.data.value,
+        ...(body.data.displayName !== undefined
+          ? { displayName: body.data.displayName }
+          : {}),
+        ...(body.data.scope !== undefined ? { scope: body.data.scope } : {}),
+        ...(body.data.ownerUserId !== undefined
+          ? { ownerUserId: body.data.ownerUserId }
+          : {}),
+        createdBy: c.get('sessionBundle').user.id,
+      });
+      return c.json({ sender }, 201);
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.post('/email-senders/:senderId/verify', async (c) => {
+    if (!viewerIsAdmin(c.get('orgMember').role)) {
+      return c.json(
+        { error: 'FORBIDDEN', message: 'Only admins can manage email senders' },
+        403,
+      );
+    }
+    try {
+      const sender = await verifyEmailSender(
+        deps.sql,
+        c.get('orgId'),
+        c.req.param('senderId'),
+      );
+      return c.json({ sender });
+    } catch (error) {
+      return handleError(c, error);
+    }
+  });
+
+  app.delete('/email-senders/:senderId', async (c) => {
+    if (!viewerIsAdmin(c.get('orgMember').role)) {
+      return c.json(
+        { error: 'FORBIDDEN', message: 'Only admins can manage email senders' },
+        403,
+      );
+    }
+    try {
+      await deleteEmailSender(
+        deps.sql,
+        c.get('orgId'),
+        c.req.param('senderId'),
+      );
+      return c.body(null, 204);
+    } catch (error) {
+      return handleError(c, error);
+    }
   });
 
   app.get('/:id', async (c) => {

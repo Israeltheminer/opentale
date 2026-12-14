@@ -13,6 +13,17 @@ import { render, screen } from '@/tests/utils/render';
 import { ComposeEmailPane } from './compose-email-pane';
 import type { AttachedFile } from './message-editor/types';
 
+const availableEmailSendersMock = vi.hoisted(() => ({
+  current: [] as Array<{
+    address: string;
+    displayName?: string;
+    credentialId: string;
+    connectorSlug: string;
+    kind: 'user' | 'shared' | 'mailbox';
+    label: string;
+  }>,
+}));
+
 const emailConnectorsMock = vi.hoisted(() => ({
   error: undefined as unknown,
   retry: vi.fn(async () => undefined),
@@ -51,6 +62,14 @@ vi.mock('../hooks/queries', () => ({
     isLoading: false,
     error: emailConnectorsMock.error,
     retry: emailConnectorsMock.retry,
+  }),
+}));
+
+vi.mock('../hooks/use-available-email-senders', () => ({
+  useAvailableEmailSenders: () => ({
+    senders: availableEmailSendersMock.current,
+    isLoading: false,
+    error: undefined,
   }),
 }));
 
@@ -209,6 +228,7 @@ const abilities = {
 // fail on purpose may leave a report behind (it clears it once checked).
 beforeEach(() => {
   editorSendFailedMock.mockClear();
+  availableEmailSendersMock.current = [];
 });
 
 afterEach(() => {
@@ -823,5 +843,100 @@ describe('ComposeEmailPane — a send in flight', () => {
       'bob@example.com',
     ]);
     expect(persisted.get(`${DRAFT}-cc`)).toEqual(['cc@example.com']);
+  });
+});
+
+describe('ComposeEmailPane — verified user & shared email senders', () => {
+  const DRAFT = 'compose-user-1-org-1';
+
+  beforeEach(() => {
+    persisted.clear();
+    composeMock.mockClear();
+    emailConnectorsMock.error = undefined;
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-smtp',
+        slug: 'imap-smtp',
+        title: 'Resend Relay',
+        type: 'imap_smtp',
+        fromAddress: 'hello@support.activ.ng',
+      },
+    ];
+    availableEmailSendersMock.current = [
+      {
+        address: 'israeliyanda@activ.ng',
+        credentialId: 'cred-smtp',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'israeliyanda@activ.ng',
+      },
+      {
+        address: 'admin@activ.ng',
+        displayName: 'Activ Admin',
+        credentialId: 'cred-smtp',
+        connectorSlug: 'imap-smtp',
+        kind: 'shared',
+        label: 'Activ Admin <admin@activ.ng>',
+      },
+      {
+        address: 'hello@support.activ.ng',
+        credentialId: 'cred-smtp',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'Resend Relay <hello@support.activ.ng>',
+      },
+    ];
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('auto-selects the logged-in user verified email and lets them switch to a shared sender in the From dropdown', async () => {
+    const onSent = vi.fn();
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={onSent}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    const fromTrigger = screen.getByRole('button', { name: /From/i });
+    expect(fromTrigger).toHaveTextContent('israeliyanda@activ.ng');
+
+    await view.user.click(fromTrigger);
+    expect(screen.getByText('Your email')).toBeVisible();
+    expect(screen.getByText('Shared & mailbox addresses')).toBeVisible();
+    expect(screen.getByText('Activ Admin <admin@activ.ng>')).toBeVisible();
+
+    await view.user.click(screen.getByText('Activ Admin <admin@activ.ng>'));
+    expect(screen.getByRole('button', { name: /From/i })).toHaveTextContent(
+      'Activ Admin <admin@activ.ng>',
+    );
+
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Partnership update',
+    );
+    await checkAccessibility(view.container);
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 'org-1',
+        connectorName: 'imap-smtp',
+        credentialId: 'cred-smtp',
+        from: 'admin@activ.ng',
+        subject: 'Partnership update',
+      }),
+    );
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalledWith('c-new'));
+    expect(persisted.has(`${DRAFT}-subject`)).toBe(false);
   });
 });

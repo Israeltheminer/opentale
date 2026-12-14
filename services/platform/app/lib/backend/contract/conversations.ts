@@ -13,6 +13,84 @@ export interface ConversationsContract {
     args: { organizationId: string };
     returns: string[];
   };
+  'conversations/queries:availableEmailSenders': {
+    kind: 'query';
+    args: { organizationId: string };
+    returns: Array<{
+      address: string;
+      displayName?: string;
+      credentialId: string;
+      connectorSlug: string;
+      kind: 'user' | 'shared' | 'mailbox';
+      label: string;
+    }>;
+  };
+  'conversations/queries:listEmailSenders': {
+    kind: 'query';
+    args: { organizationId: string };
+    returns: Array<{
+      id: string;
+      organizationId: string;
+      credentialId: string;
+      credentialName: string | null;
+      credentialFromAddress: string | null;
+      kind: 'domain' | 'address';
+      value: string;
+      displayName: string | null;
+      scope: 'org' | 'self';
+      ownerUserId: string | null;
+      verificationStatus: 'pending' | 'verified' | 'failed';
+      verificationError: string | null;
+      verifiedAtMs: number | null;
+      createdBy: string;
+      createdAtMs: number;
+      updatedAtMs: number;
+    }>;
+  };
+  'conversations/mutations:createEmailSender': {
+    kind: 'mutation';
+    args: {
+      organizationId: string;
+      credentialId: string;
+      kind: 'domain' | 'address';
+      value: string;
+      displayName?: string;
+      scope?: 'org' | 'self';
+    };
+    returns: {
+      id: string;
+      organizationId: string;
+      credentialId: string;
+      credentialName: string | null;
+      credentialFromAddress: string | null;
+      kind: 'domain' | 'address';
+      value: string;
+      displayName: string | null;
+      scope: 'org' | 'self';
+      ownerUserId: string | null;
+      verificationStatus: 'pending' | 'verified' | 'failed';
+      verificationError: string | null;
+      verifiedAtMs: number | null;
+      createdBy: string;
+      createdAtMs: number;
+      updatedAtMs: number;
+    };
+  };
+  'conversations/mutations:verifyEmailSender': {
+    kind: 'mutation';
+    args: { organizationId: string; senderId: string };
+    returns: {
+      id: string;
+      verificationStatus: 'pending' | 'verified' | 'failed';
+      verificationError: string | null;
+      verifiedAtMs: number | null;
+    };
+  };
+  'conversations/mutations:deleteEmailSender': {
+    kind: 'mutation';
+    args: { organizationId: string; senderId: string };
+    returns: null;
+  };
   'conversations/actions:improveMessage': {
     kind: 'action';
     args: {
