@@ -570,6 +570,40 @@ describe('MessageEditor', () => {
       );
     });
 
+    it('leaves the slash menu open when Enter confirms an IME composition', async () => {
+      liveMarkdown = 'Thanks for contacting us! /cs';
+      render(
+        <MessageEditor
+          organizationId="org_test"
+          messageId="conv-csat-ime"
+          onSave={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        capturedMarkdownUpdated?.(undefined, liveMarkdown);
+      });
+
+      const option = screen.getByRole('option');
+      await act(async () => {
+        option.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            isComposing: true,
+          }),
+        );
+      });
+
+      expect(
+        screen.getByRole('listbox', {
+          name: 'editor.staffCommands.menuLabel',
+        }),
+      ).toBeVisible();
+      expect(capturedDefaultValue).not.toContain('[[activ:csat]]');
+    });
+
     it('appends the CSAT snippet from the quick-insert action button', async () => {
       liveMarkdown = 'Happy to help.';
       render(

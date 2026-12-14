@@ -385,6 +385,8 @@ function MilkdownEditorInner({
     if (!firstCommand) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // Enter/Tab confirm an IME composition; they must not insert a command.
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setSlashCommandQuery(null);
