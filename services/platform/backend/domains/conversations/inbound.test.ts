@@ -39,6 +39,13 @@ interface MockState {
     conversationId: string;
     externalMessageId: string | null;
   }>;
+  blockedSenders?: Array<{ orgId: string; email: string }>;
+  onInsertMessage?: (args: {
+    orgId: string;
+    conversationId: string;
+    externalMessageId: string | null;
+  }) => void;
+  onBeginRollback?: () => void;
 }
 
 function sqlDouble(state: MockState): Sql {
@@ -59,6 +66,19 @@ function sqlDouble(state: MockState): Sql {
       );
     }
 
+    if (
+      text.startsWith(
+        'SELECT assignee_user_id AS "assigneeUserId" FROM app.conversations',
+      )
+    ) {
+      const [id] = values;
+      return Promise.resolve(
+        state.conversations
+          .filter((c) => c.id === id)
+          .map((c) => ({ assigneeUserId: c.assigneeUserId })),
+      );
+    }
+
     if (text.startsWith('SELECT id, config FROM app.connector_credentials')) {
       const [orgId] = values;
       return Promise.resolve(
@@ -76,17 +96,38 @@ function sqlDouble(state: MockState): Sql {
         'SELECT conversation_id AS "conversationId" FROM app.conversation_messages',
       )
     ) {
-      const [orgId, candidates] = values;
-      const list = Array.isArray(candidates) ? candidates : [];
+      const [orgId, candidate] = values;
       return Promise.resolve(
         state.messages
-          .filter(
-            (m) =>
-              m.orgId === orgId &&
-              m.externalMessageId !== null &&
-              list.includes(m.externalMessageId),
-          )
+          .filter((m) => m.orgId === orgId && m.externalMessageId === candidate)
           .map((m) => ({ conversationId: m.conversationId })),
+      );
+    }
+
+    if (
+      text.startsWith(
+        'SELECT id FROM app.conversations WHERE org_id = ? AND external_message_id = ?',
+      )
+    ) {
+      const [orgId, candidate] = values;
+      return Promise.resolve(
+        state.conversations
+          .filter((c) => c.orgId === orgId && c.externalMessageId === candidate)
+          .map((c) => ({ id: c.id })),
+      );
+    }
+
+    if (text.startsWith('SELECT email FROM app.conversation_blocked_senders')) {
+      const [orgId, email] = values;
+      const blocked = state.blockedSenders ?? [];
+      return Promise.resolve(
+        blocked
+          .filter(
+            (b) =>
+              b.orgId === orgId &&
+              b.email.toLowerCase() === String(email).toLowerCase(),
+          )
+          .map((b) => ({ email: b.email })),
       );
     }
 
@@ -181,13 +222,19 @@ function sqlDouble(state: MockState): Sql {
 
     if (text.startsWith('INSERT INTO app.conversation_messages')) {
       const [orgId, conversationId, , , externalMessageId] = values;
+      const extId =
+        typeof externalMessageId === 'string' ? externalMessageId : null;
+      state.onInsertMessage?.({
+        orgId: String(orgId),
+        conversationId: String(conversationId),
+        externalMessageId: extId,
+      });
       const id = `msg-${++seq}`;
       state.messages.push({
         id,
         orgId: String(orgId),
         conversationId: String(conversationId),
-        externalMessageId:
-          typeof externalMessageId === 'string' ? externalMessageId : null,
+        externalMessageId: extId,
       });
       return Promise.resolve([{ id }]);
     }
@@ -210,7 +257,20 @@ function sqlDouble(state: MockState): Sql {
   });
 
   const sql = Object.assign(exec, {
-    begin: async <T>(fn: (txArg: unknown) => Promise<T>) => fn(tx),
+    begin: async <T>(fn: (txArg: unknown) => Promise<T>) => {
+      const contactsLen = state.contacts.length;
+      const conversationsLen = state.conversations.length;
+      const messagesLen = state.messages.length;
+      try {
+        return await fn(tx);
+      } catch (error) {
+        state.contacts.length = contactsLen;
+        state.conversations.length = conversationsLen;
+        state.messages.length = messagesLen;
+        state.onBeginRollback?.();
+        throw error;
+      }
+    },
     unsafe: (s: string) => s,
     json: (v: unknown) => v,
   });
@@ -324,5 +384,227 @@ describe('ingestInboundEmail', () => {
     expect(reply.assigneeUserId).toBe('user-favour');
     expect(state.conversations).toHaveLength(1);
     expect(state.messages).toHaveLength(2);
+  });
+
+  it('prefers direct In-Reply-To target over a newer References match [CONV-R5]', async () => {
+    const state: MockState = {
+      credentials: [],
+      members: [],
+      contacts: [],
+      conversations: [
+        {
+          id: 'conv-direct',
+          orgId: 'org-1',
+          assigneeUserId: 'user-israel',
+          externalMessageId: 'msg-a@example.com',
+          status: 'open',
+          lastMessageAt: 1000,
+          connectorName: 'imap-smtp',
+          metadata: null,
+        },
+        {
+          id: 'conv-ancestor',
+          orgId: 'org-1',
+          assigneeUserId: 'user-favour',
+          externalMessageId: 'msg-b@example.com',
+          status: 'open',
+          lastMessageAt: 2000,
+          connectorName: 'imap-smtp',
+          metadata: null,
+        },
+      ],
+      // Only conversation rows hold the message IDs (or ancestor stored later);
+      // direct In-Reply-To (msg-a) must still beat References (msg-b).
+      messages: [
+        {
+          id: 'm-1',
+          orgId: 'org-1',
+          conversationId: 'conv-direct',
+          externalMessageId: 'msg-a@example.com',
+        },
+        {
+          id: 'm-2',
+          orgId: 'org-1',
+          conversationId: 'conv-ancestor',
+          externalMessageId: 'msg-b@example.com',
+        },
+      ],
+    };
+    // Reverse messages order to simulate ancestor stored after direct message
+    state.messages.reverse();
+    const sql = sqlDouble(state);
+
+    const reply = await ingestInboundEmail(sql, {
+      organizationId: 'org-1',
+      from: { address: 'partner@external.org' },
+      to: 'israeliyanda@activ.ng',
+      subject: 'Re: Thread order',
+      text: 'Reply to A',
+      messageId: '<reply-order@external.org>',
+      inReplyTo: '<msg-a@example.com>',
+      references: '<msg-b@example.com> <msg-a@example.com>',
+    });
+
+    expect(reply.conversationId).toBe('conv-direct');
+    expect(reply.assigneeUserId).toBe('user-israel');
+
+    // When In-Reply-To is missing, falls back to References.
+    const fallbackReply = await ingestInboundEmail(sql, {
+      organizationId: 'org-1',
+      from: { address: 'partner@external.org' },
+      to: 'israeliyanda@activ.ng',
+      subject: 'Re: Fallback',
+      text: 'Reply to missing direct parent',
+      messageId: '<reply-fallback@external.org>',
+      inReplyTo: '<missing@example.com>',
+      references: '<msg-b@example.com> <missing@example.com>',
+    });
+
+    expect(fallbackReply.conversationId).toBe('conv-ancestor');
+    expect(fallbackReply.assigneeUserId).toBe('user-favour');
+  });
+
+  it('resolves new conversations from blocked senders as spam [CONV-R24]', async () => {
+    const state: MockState = {
+      credentials: [],
+      members: [
+        {
+          orgId: 'org-1',
+          userId: 'user-israel',
+          role: 'owner',
+          email: 'israeliyanda@activ.ng',
+        },
+      ],
+      contacts: [],
+      conversations: [],
+      messages: [],
+      blockedSenders: [{ orgId: 'org-1', email: 'spammer@bad.example' }],
+    };
+    const sql = sqlDouble(state);
+
+    const result = await ingestInboundEmail(sql, {
+      organizationId: 'org-1',
+      from: { address: 'Spammer@Bad.Example' },
+      to: 'israeliyanda@activ.ng',
+      subject: 'Buy now',
+      text: 'Spam body',
+      messageId: '<spam-1@bad.example>',
+    });
+
+    expect(result.deduplicated).toBe(false);
+    expect(state.conversations[0]?.status).toBe('spam');
+  });
+
+  it('handles concurrent unique Message-ID conflicts as deduplicated on both threaded and new-conversation paths', async () => {
+    for (const path of ['new', 'threaded'] as const) {
+      let seededWinner = false;
+      const winnerConvId =
+        path === 'threaded' ? 'conv-existing' : 'conv-winner';
+      const state: MockState = {
+        credentials: [],
+        members: [],
+        contacts: [],
+        conversations:
+          path === 'threaded'
+            ? [
+                {
+                  id: 'conv-existing',
+                  orgId: 'org-1',
+                  assigneeUserId: 'user-israel',
+                  externalMessageId: 'parent@example.com',
+                  status: 'open',
+                  lastMessageAt: 1000,
+                  connectorName: 'imap-smtp',
+                  metadata: null,
+                },
+              ]
+            : [],
+        messages:
+          path === 'threaded'
+            ? [
+                {
+                  id: 'msg-parent',
+                  orgId: 'org-1',
+                  conversationId: 'conv-existing',
+                  externalMessageId: 'parent@example.com',
+                },
+              ]
+            : [],
+        onInsertMessage: ({ externalMessageId }) => {
+          if (externalMessageId === 'race-msg@example.com' && !seededWinner) {
+            seededWinner = true;
+            throw Object.assign(
+              new Error('duplicate key value violates unique constraint'),
+              {
+                code: '23505',
+                constraint_name: 'conversation_messages_org_external_unique',
+              },
+            );
+          }
+        },
+        onBeginRollback: () => {
+          if (path === 'new') {
+            state.conversations.push({
+              id: winnerConvId,
+              orgId: 'org-1',
+              assigneeUserId: 'user-israel',
+              externalMessageId: 'race-msg@example.com',
+              status: 'open',
+              lastMessageAt: null,
+              connectorName: 'imap-smtp',
+              metadata: null,
+            });
+          }
+          state.messages.push({
+            id: 'msg-winner',
+            orgId: 'org-1',
+            conversationId: winnerConvId,
+            externalMessageId: 'race-msg@example.com',
+          });
+        },
+      };
+
+      const res = await ingestInboundEmail(sqlDouble(state), {
+        organizationId: 'org-1',
+        from: { address: 'client@example.com' },
+        to: 'israeliyanda@activ.ng',
+        subject: 'Concurrent delivery',
+        text: 'Hello',
+        messageId: '<race-msg@example.com>',
+        ...(path === 'threaded' ? { inReplyTo: '<parent@example.com>' } : {}),
+      });
+
+      expect(res).toEqual({
+        conversationId: winnerConvId,
+        messageId: 'msg-winner',
+        assigneeUserId: 'user-israel',
+        deduplicated: true,
+      });
+    }
+
+    // Unrelated database errors must still propagate.
+    const errState: MockState = {
+      credentials: [],
+      members: [],
+      contacts: [],
+      conversations: [],
+      messages: [],
+      onInsertMessage: () => {
+        throw Object.assign(new Error('other unique failure'), {
+          code: '23505',
+          constraint_name: 'some_other_unique_index',
+        });
+      },
+    };
+    await expect(
+      ingestInboundEmail(sqlDouble(errState), {
+        organizationId: 'org-1',
+        from: { address: 'client@example.com' },
+        to: 'israeliyanda@activ.ng',
+        subject: 'Error',
+        text: 'Hello',
+        messageId: '<err@example.com>',
+      }),
+    ).rejects.toThrow('other unique failure');
   });
 });

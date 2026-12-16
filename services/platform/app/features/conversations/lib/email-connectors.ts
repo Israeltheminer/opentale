@@ -28,6 +28,24 @@ export interface EmailConnectorOption {
   type: string;
   /** Configured send address, when the connector exposes one (imap_smtp). */
   fromAddress?: string;
+  /** Explicit member-scoped sending domain configured on the credential. */
+  sendingDomain?: string;
+}
+
+const DOMAIN_PATTERN =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+function configuredSendingDomain(
+  connectionConfig: unknown,
+): string | undefined {
+  if (!isRecord(connectionConfig)) return undefined;
+  const raw = connectionConfig.sendingDomain;
+  if (typeof raw !== 'string') return undefined;
+  const domain = raw.trim().toLowerCase();
+  if (!DOMAIN_PATTERN.test(domain) || isPublicEmailDomain(domain)) {
+    return undefined;
+  }
+  return domain;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,6 +74,7 @@ export function resolvedEmailOption(
 ): Omit<EmailConnectorOption, 'credentialId'> {
   const rec = isRecord(connector) ? connector : {};
   const fromAddress = configuredFromAddress(rec.connectionConfig);
+  const sendingDomain = configuredSendingDomain(rec.connectionConfig);
   return {
     slug,
     title:
@@ -64,22 +83,21 @@ export function resolvedEmailOption(
         : slug,
     type: typeof rec.type === 'string' ? rec.type : '',
     fromAddress,
+    ...(sendingDomain !== undefined ? { sendingDomain } : {}),
   };
 }
 
 /**
  * Whether the sender address is user-choosable for this connector. True only
- * for imap_smtp over a domain-verified SMTP provider (Resend), where any address
- * on the verified domain is valid — and only when we know that domain (a
- * configured `fromAddress`). gmail/outlook send from the fixed OAuth account, so
- * Tale can't override their sender; neither can a mailbox on a consumer host
- * (`gmail.com`, …), where a different local part is a different person and the
- * server-side guard (`sameMailboxAliasDomain`) refuses the alias.
+ * for legacy `imap_smtp` credentials without an explicit `sendingDomain` (which
+ * restricts sending to the member's own email or the mailbox's `fromAddress`)
+ * over a non-public configured `fromAddress` domain.
  */
 export function supportsDynamicSender(
   connector: Omit<EmailConnectorOption, 'credentialId'> | null | undefined,
 ): boolean {
   if (connector?.type !== 'imap_smtp') return false;
+  if (connector.sendingDomain) return false;
   if (typeof connector.fromAddress !== 'string') return false;
   const domain = emailDomain(connector.fromAddress);
   return domain !== '' && !isPublicEmailDomain(domain);

@@ -167,6 +167,7 @@ export const conversationReadAdapters: Record<string, ReadAdapter> = {
             connectorSlug: string;
             kind: 'user' | 'mailbox';
             label: string;
+            sendingDomain?: string;
           }>;
         }>('/conversations/senders', { orgId }).then((body) => body.senders),
     };

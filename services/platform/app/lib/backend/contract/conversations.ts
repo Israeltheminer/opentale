@@ -23,6 +23,7 @@ export interface ConversationsContract {
       connectorSlug: string;
       kind: 'user' | 'mailbox';
       label: string;
+      sendingDomain?: string;
     }>;
   };
   'conversations/actions:improveMessage': {

@@ -189,4 +189,40 @@ describe('personal email senders & anti-spoofing [CONV-R25]', () => {
       'activ.ng',
     );
   });
+
+  it('exposes sendingDomain on mailbox senders when configured alongside fromAddress', async () => {
+    const sql = sqlDouble([
+      {
+        id: 'cred-both',
+        orgId: 'org-1',
+        connectorSlug: 'imap-smtp',
+        name: 'Team Support',
+        status: 'active',
+        isDefault: true,
+        config: {
+          sendingDomain: 'Activ.NG',
+          fromAddress: 'support@activ.ng',
+        },
+      },
+    ]);
+
+    const senders = await resolveAvailableSendersForUser(sql, {
+      organizationId: 'org-1',
+      userId: 'u-israel',
+      userEmail: 'israeliyanda@activ.ng',
+    });
+    expect(senders).toEqual([
+      expect.objectContaining({
+        kind: 'user',
+        credentialId: 'cred-both',
+        address: 'israeliyanda@activ.ng',
+      }),
+      expect.objectContaining({
+        kind: 'mailbox',
+        credentialId: 'cred-both',
+        address: 'support@activ.ng',
+        sendingDomain: 'activ.ng',
+      }),
+    ]);
+  });
 });

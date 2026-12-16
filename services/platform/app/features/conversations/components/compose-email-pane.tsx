@@ -185,6 +185,7 @@ function ComposeEmailDraft({
     error: sendersError,
     retry: retrySenders,
   } = useAvailableEmailSenders(organizationId);
+  const emailReadsLoading = connectorsLoading || sendersLoading;
   const combinedReadError = connectorsError ?? sendersError;
   const retryEmailRead = () => {
     void retryConnectors();
@@ -351,13 +352,24 @@ function ComposeEmailDraft({
   const sharedInboxes = useMemo(() => {
     const byCredId = new Map(emailConnectors.map((c) => [c.credentialId, c]));
     for (const s of availableSenders) {
-      if (s.kind !== 'mailbox' || byCredId.has(s.credentialId)) continue;
+      if (s.kind !== 'mailbox') continue;
+      const existing = byCredId.get(s.credentialId);
+      if (existing) {
+        if (s.sendingDomain && !existing.sendingDomain) {
+          byCredId.set(s.credentialId, {
+            ...existing,
+            sendingDomain: s.sendingDomain,
+          });
+        }
+        continue;
+      }
       byCredId.set(s.credentialId, {
         credentialId: s.credentialId,
         slug: s.connectorSlug,
         title: s.label.replace(/\s*<[^>]+>$/, '') || s.address,
         type: s.connectorSlug === 'imap-smtp' ? 'imap_smtp' : 'oauth',
         fromAddress: s.address,
+        ...(s.sendingDomain ? { sendingDomain: s.sendingDomain } : {}),
       });
     }
     return [...byCredId.values()];
@@ -500,6 +512,7 @@ function ComposeEmailDraft({
   const hasRecipients = Boolean(contactId || toEmails.length > 0);
   const canSend = Boolean(
     !combinedReadError &&
+    !emailReadsLoading &&
     hasRecipients &&
     effectiveConnector &&
     subject.trim() &&
@@ -633,7 +646,16 @@ function ComposeEmailDraft({
     if (combinedReadError) {
       throw new Error(t('compose.emailConnectorReadError'));
     }
-    if (!hasRecipients || !effectiveConnector || !subject.trim()) return;
+    if (
+      emailReadsLoading ||
+      !hasRecipients ||
+      !effectiveConnector ||
+      !subject.trim() ||
+      !hasEmailConnector ||
+      !senderValid
+    ) {
+      return false;
+    }
 
     // Warn only for wire-visible addresses (first To + Cc). Extra To become
     // Bcc on the server and do not trigger the guard.

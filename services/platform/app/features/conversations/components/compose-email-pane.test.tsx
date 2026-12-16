@@ -14,6 +14,7 @@ import { ComposeEmailPane } from './compose-email-pane';
 import type { AttachedFile } from './message-editor/types';
 
 const availableEmailSendersMock = vi.hoisted(() => ({
+  isLoading: false,
   error: undefined as unknown,
   retry: vi.fn(),
   current: [] as Array<{
@@ -23,10 +24,12 @@ const availableEmailSendersMock = vi.hoisted(() => ({
     connectorSlug: string;
     kind: 'user' | 'mailbox';
     label: string;
+    sendingDomain?: string;
   }>,
 }));
 
 const emailConnectorsMock = vi.hoisted(() => ({
+  isLoading: false,
   error: undefined as unknown,
   retry: vi.fn(async () => undefined),
   current: [] as Array<{
@@ -35,6 +38,7 @@ const emailConnectorsMock = vi.hoisted(() => ({
     title: string;
     type: string;
     fromAddress?: string;
+    sendingDomain?: string;
   }>,
 }));
 
@@ -61,7 +65,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../hooks/queries', () => ({
   useEmailConnectors: () => ({
     emailConnectors: emailConnectorsMock.current,
-    isLoading: false,
+    isLoading: emailConnectorsMock.isLoading,
     error: emailConnectorsMock.error,
     retry: emailConnectorsMock.retry,
   }),
@@ -70,7 +74,7 @@ vi.mock('../hooks/queries', () => ({
 vi.mock('../hooks/use-available-email-senders', () => ({
   useAvailableEmailSenders: () => ({
     senders: availableEmailSendersMock.current,
-    isLoading: false,
+    isLoading: availableEmailSendersMock.isLoading,
     error: availableEmailSendersMock.error,
     retry: availableEmailSendersMock.retry,
   }),
@@ -857,7 +861,10 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
   beforeEach(() => {
     persisted.clear();
     composeMock.mockClear();
+    emailConnectorsMock.isLoading = false;
     emailConnectorsMock.error = undefined;
+    availableEmailSendersMock.isLoading = false;
+    availableEmailSendersMock.error = undefined;
     emailConnectorsMock.current = [
       {
         credentialId: 'cred-support',
@@ -1015,6 +1022,144 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     expect(screen.getByRole('button', { name: 'Send body' })).toHaveAttribute(
       'aria-disabled',
       'true',
+    );
+  });
+
+  it('keeps Send disabled and rejects handleSend while sender discovery is still loading', async () => {
+    persisted.set(`${DRAFT}-mailbox`, 'cred-activ');
+    persisted.set(`${DRAFT}-sender`, 'israeliyanda@activ.ng');
+    persisted.set(`${DRAFT}-team`, 'team-1');
+    persisted.set(`${DRAFT}-subject`, 'Pending draft');
+    availableEmailSendersMock.isLoading = true;
+    availableEmailSendersMock.current = [];
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-activ',
+        slug: 'imap-smtp',
+        title: 'Activ Mail',
+        type: 'imap_smtp',
+        fromAddress: 'support@activ.ng',
+        sendingDomain: 'activ.ng',
+      },
+    ];
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Send body' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(editorSaveMock('<p>Body</p>')).resolves.toBe(false);
+    expect(composeMock).not.toHaveBeenCalled();
+
+    availableEmailSendersMock.isLoading = false;
+    availableEmailSendersMock.current = [
+      {
+        address: 'israeliyanda@activ.ng',
+        credentialId: 'cred-activ',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'israeliyanda@activ.ng',
+      },
+      {
+        address: 'support@activ.ng',
+        credentialId: 'cred-activ',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'Activ Mail <support@activ.ng>',
+        sendingDomain: 'activ.ng',
+      },
+    ];
+
+    view.rerender(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialId: 'cred-activ',
+        assigneeUserId: 'user-1',
+        from: 'israeliyanda@activ.ng',
+      }),
+    );
+    expect(composeMock.mock.calls[0]?.[0]?.assigneeTeamId).toBeUndefined();
+  });
+
+  it('hides arbitrary From editing when a shared mailbox credential defines an explicit sendingDomain', async () => {
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-activ-shared',
+        slug: 'imap-smtp',
+        title: 'Team Support',
+        type: 'imap_smtp',
+        fromAddress: 'support@activ.ng',
+        sendingDomain: 'activ.ng',
+      },
+    ];
+    availableEmailSendersMock.current = [
+      {
+        address: 'israeliyanda@activ.ng',
+        credentialId: 'cred-activ-shared',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'israeliyanda@activ.ng',
+      },
+      {
+        address: 'support@activ.ng',
+        credentialId: 'cred-activ-shared',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'Team Support <support@activ.ng>',
+        sendingDomain: 'activ.ng',
+      },
+    ];
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: /Inbox/i }));
+    await view.user.click(screen.getByText('Team Support'));
+
+    expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
+    expect(
+      screen.getByText('From: Team Support <support@activ.ng>'),
+    ).toBeInTheDocument();
+
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Shared inquiry',
+    );
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock.mock.calls[0]?.[0]?.from).toBeUndefined();
+    expect(composeMock.mock.calls[0]?.[0]?.credentialId).toBe(
+      'cred-activ-shared',
     );
   });
 });

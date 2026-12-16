@@ -38,6 +38,25 @@ describe('resolvedEmailOption', () => {
     });
   });
 
+  it('reads explicit sendingDomain alongside fromAddress when present', () => {
+    expect(
+      resolvedEmailOption('imap-smtp', {
+        title: 'Support Desk',
+        type: 'imap_smtp',
+        connectionConfig: {
+          fromAddress: 'support@acme.test',
+          sendingDomain: 'Acme.TEST',
+        },
+      }),
+    ).toEqual({
+      slug: 'imap-smtp',
+      title: 'Support Desk',
+      type: 'imap_smtp',
+      fromAddress: 'support@acme.test',
+      sendingDomain: 'acme.test',
+    });
+  });
+
   it('ignores a blank configured fromAddress', () => {
     expect(
       resolvedEmailOption('imap_smtp', {
@@ -67,6 +86,17 @@ describe('supportsDynamicSender', () => {
         fromAddress: 'support@acme.test',
       }),
     ).toBe(true);
+  });
+  it('is false when an explicit sendingDomain locks shared alias editing', () => {
+    expect(
+      supportsDynamicSender({
+        slug: 'imap-smtp',
+        title: 'Mailbox',
+        type: 'imap_smtp',
+        fromAddress: 'support@acme.test',
+        sendingDomain: 'acme.test',
+      }),
+    ).toBe(false);
   });
   it('is false for a fixed-sender provider (outlook)', () => {
     expect(

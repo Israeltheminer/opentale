@@ -82,10 +82,16 @@ function fakeSql(
     }
     return answer([]);
   };
+  const tx = Object.assign(tag, {
+    unsafe: (t: string) => t,
+    json: (v: unknown) => v,
+    savepoint: (fn: (s: unknown) => Promise<unknown>) => fn(tag),
+  });
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double
   const sql = Object.assign(tag, {
     unsafe: (t: string) => t,
-    begin: (fn: (tx: unknown) => Promise<unknown>) => fn(tag),
+    json: (v: unknown) => v,
+    begin: (fn: (txArg: unknown) => Promise<unknown>) => fn(tx),
   }) as unknown as Sql;
   return { sql, queries, calls };
 }
@@ -902,5 +908,81 @@ describe('conversations door — team assignment', () => {
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ code: 'INVALID_BODY' });
     }
+  });
+});
+
+describe('POST /conversations/inbound-email', () => {
+  const validPayload = {
+    from: { address: 'client@example.com' },
+    to: 'israeliyanda@activ.ng',
+    subject: 'Timestamp bounds',
+    text: 'Hello',
+  };
+
+  it('rejects receivedAtMs outside the Date range with 400 INVALID_BODY', async () => {
+    const { app, queries } = mount(['org-1'], 'admin');
+    const res = await app.request(
+      'http://localhost/conversations/inbound-email',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...validPayload,
+          receivedAtMs: EPOCH_MS_MAX + 1,
+        }),
+      },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      code: 'INVALID_BODY',
+      data: {
+        issues: [expect.objectContaining({ path: 'receivedAtMs' })],
+      },
+    });
+    expect(queries).toEqual([]);
+  });
+
+  it('accepts epoch zero for receivedAtMs', async () => {
+    const { app } = mount(['org-1'], 'admin', (text) => {
+      if (text.startsWith('INSERT INTO app.contacts')) return [{ id: 'ct-1' }];
+      if (text.startsWith('INSERT INTO app.conversations')) {
+        return [{ id: 'conv-1' }];
+      }
+      if (
+        text.includes('FROM app.conversations WHERE id = $? LIMIT 1 FOR UPDATE')
+      ) {
+        return [
+          {
+            id: 'conv-1',
+            organizationId: 'org-1',
+            assigneeUserId: null,
+            status: 'open',
+            lastMessageAt: null,
+            connectorName: 'imap-smtp',
+            metadata: null,
+          },
+        ];
+      }
+      if (text.startsWith('INSERT INTO app.conversation_messages')) {
+        return [{ id: 'msg-1' }];
+      }
+      if (text.startsWith('INSERT INTO app.audit_logs')) {
+        return [{ id: 'audit-1' }];
+      }
+      if (text.startsWith('SELECT COUNT(*)::int')) return [{ count: 0 }];
+      return undefined;
+    });
+    const res = await app.request(
+      'http://localhost/conversations/inbound-email',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...validPayload,
+          receivedAtMs: 0,
+        }),
+      },
+    );
+    expect(res.status).toBe(201);
   });
 });

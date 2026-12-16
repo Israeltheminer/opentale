@@ -17,6 +17,7 @@ export interface AvailableEmailSender {
   connectorSlug: string;
   kind: 'user' | 'mailbox';
   label: string;
+  sendingDomain?: string;
 }
 
 const DOMAIN_PATTERN =
@@ -160,12 +161,16 @@ export async function resolveAvailableSendersForUser(
     });
     if (!mailboxFrom) continue;
     const normalized = normalizeValue(mailboxFrom);
+    const explicitDomain = explicitSendingDomain(cred.config);
     pushSender({
       address: normalized,
       credentialId: cred.id,
       connectorSlug: cred.connectorSlug,
       kind: 'mailbox',
       label: cred.name ? `${cred.name} <${normalized}>` : normalized,
+      ...(explicitDomain !== undefined
+        ? { sendingDomain: explicitDomain }
+        : {}),
     });
   }
 

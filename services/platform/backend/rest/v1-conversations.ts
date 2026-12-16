@@ -1,3 +1,4 @@
+import { epochMsSchema } from '@tale/shared/schemas/epoch-ms';
 import { Hono, type Context } from 'hono';
 import type { Sql } from 'postgres';
 import { z } from 'zod';
@@ -422,7 +423,7 @@ export function createConversationRestRoutes(deps: {
     messageId: z.string().min(1).max(500).optional(),
     inReplyTo: z.string().max(500).optional(),
     references: z.string().max(4000).optional(),
-    receivedAtMs: z.number().int().positive().optional(),
+    receivedAtMs: epochMsSchema.optional(),
   });
 
   app.post('/conversations/inbound-email', async (c) => {
