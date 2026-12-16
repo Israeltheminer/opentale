@@ -570,22 +570,22 @@ describe('send', () => {
   it('sends as a verified cross-domain sender linked to the credential', async () => {
     const transport = stubTransport();
     const resolveVerifiedSenders: MailVerifiedSendersResolver = async () => ({
-      domains: ['activ.ng'],
-      addresses: ['admin@other.ng'],
+      domains: ['acme.test'],
+      addresses: ['admin@other.test'],
     });
     await natives(transport, resolveAttachment(), resolveVerifiedSenders)[
       'imap-smtp.send'
     ](
       {
         to: 'person@example.com',
-        from: 'israeliyanda@activ.ng',
+        from: 'alice@acme.test',
         subject: 'Hello',
         text: 'Hi.',
       },
       context(),
     );
 
-    expect(transport.log.sent[0]?.from).toBe('israeliyanda@activ.ng');
+    expect(transport.log.sent[0]?.from).toBe('alice@acme.test');
   });
 
   it('refuses a line break injected through from before opening a connection', async () => {

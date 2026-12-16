@@ -871,23 +871,23 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
         slug: 'imap-smtp',
         title: 'General Support',
         type: 'imap_smtp',
-        fromAddress: 'hello@support.activ.ng',
+        fromAddress: 'hello@support.acme.test',
       },
     ];
     availableEmailSendersMock.current = [
       {
-        address: 'israeliyanda@activ.ng',
-        credentialId: 'cred-activ',
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme',
         connectorSlug: 'imap-smtp',
         kind: 'user',
-        label: 'israeliyanda@activ.ng',
+        label: 'alice@acme.test',
       },
       {
-        address: 'hello@support.activ.ng',
+        address: 'hello@support.acme.test',
         credentialId: 'cred-support',
         connectorSlug: 'imap-smtp',
         kind: 'mailbox',
-        label: 'General Support <hello@support.activ.ng>',
+        label: 'General Support <hello@support.acme.test>',
       },
     ];
   });
@@ -910,7 +910,7 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     );
 
     const inboxTrigger = screen.getByRole('button', { name: /Inbox/i });
-    expect(inboxTrigger).toHaveTextContent('israeliyanda@activ.ng');
+    expect(inboxTrigger).toHaveTextContent('alice@acme.test');
     expect(screen.queryByLabelText('Assign to')).toBeNull();
     expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
 
@@ -927,9 +927,9 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
       expect.objectContaining({
         organizationId: 'org-1',
         connectorName: 'imap-smtp',
-        credentialId: 'cred-activ',
+        credentialId: 'cred-acme',
         assigneeUserId: 'user-1',
-        from: 'israeliyanda@activ.ng',
+        from: 'alice@acme.test',
         subject: 'Direct note',
       }),
     );
@@ -978,15 +978,15 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
       expect.objectContaining({
         credentialId: 'cred-support',
         connectorName: 'imap-smtp',
-        from: 'hello@support.activ.ng',
+        from: 'hello@support.acme.test',
         subject: 'Support inquiry',
       }),
     );
   });
 
   it('preserves an SMTP-only personal credential during reconciliation and blocks send if sender query fails', async () => {
-    persisted.set(`${DRAFT}-mailbox`, 'cred-activ');
-    persisted.set(`${DRAFT}-sender`, 'israeliyanda@activ.ng');
+    persisted.set(`${DRAFT}-mailbox`, 'cred-acme');
+    persisted.set(`${DRAFT}-sender`, 'alice@acme.test');
 
     const view = render(
       <AbilityContext.Provider value={abilities.admin}>
@@ -1000,9 +1000,9 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     );
 
     expect(screen.getByRole('button', { name: /Inbox/i })).toHaveTextContent(
-      'israeliyanda@activ.ng',
+      'alice@acme.test',
     );
-    expect(persisted.get(`${DRAFT}-mailbox`)).toBe('cred-activ');
+    expect(persisted.get(`${DRAFT}-mailbox`)).toBe('cred-acme');
 
     availableEmailSendersMock.error = new Error('senders down');
     view.rerender(
@@ -1026,20 +1026,20 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
   });
 
   it('keeps Send disabled and rejects handleSend while sender discovery is still loading', async () => {
-    persisted.set(`${DRAFT}-mailbox`, 'cred-activ');
-    persisted.set(`${DRAFT}-sender`, 'israeliyanda@activ.ng');
+    persisted.set(`${DRAFT}-mailbox`, 'cred-acme');
+    persisted.set(`${DRAFT}-sender`, 'alice@acme.test');
     persisted.set(`${DRAFT}-team`, 'team-1');
     persisted.set(`${DRAFT}-subject`, 'Pending draft');
     availableEmailSendersMock.isLoading = true;
     availableEmailSendersMock.current = [];
     emailConnectorsMock.current = [
       {
-        credentialId: 'cred-activ',
+        credentialId: 'cred-acme',
         slug: 'imap-smtp',
-        title: 'Activ Mail',
+        title: 'Acme Mail',
         type: 'imap_smtp',
-        fromAddress: 'support@activ.ng',
-        sendingDomain: 'activ.ng',
+        fromAddress: 'support@acme.test',
+        sendingDomain: 'acme.test',
       },
     ];
 
@@ -1064,19 +1064,19 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     availableEmailSendersMock.isLoading = false;
     availableEmailSendersMock.current = [
       {
-        address: 'israeliyanda@activ.ng',
-        credentialId: 'cred-activ',
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme',
         connectorSlug: 'imap-smtp',
         kind: 'user',
-        label: 'israeliyanda@activ.ng',
+        label: 'alice@acme.test',
       },
       {
-        address: 'support@activ.ng',
-        credentialId: 'cred-activ',
+        address: 'support@acme.test',
+        credentialId: 'cred-acme',
         connectorSlug: 'imap-smtp',
         kind: 'mailbox',
-        label: 'Activ Mail <support@activ.ng>',
-        sendingDomain: 'activ.ng',
+        label: 'Acme Mail <support@acme.test>',
+        sendingDomain: 'acme.test',
       },
     ];
 
@@ -1095,9 +1095,9 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
     expect(composeMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        credentialId: 'cred-activ',
+        credentialId: 'cred-acme',
         assigneeUserId: 'user-1',
-        from: 'israeliyanda@activ.ng',
+        from: 'alice@acme.test',
       }),
     );
     expect(composeMock.mock.calls[0]?.[0]?.assigneeTeamId).toBeUndefined();
@@ -1106,29 +1106,29 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
   it('hides arbitrary From editing when a shared mailbox credential defines an explicit sendingDomain', async () => {
     emailConnectorsMock.current = [
       {
-        credentialId: 'cred-activ-shared',
+        credentialId: 'cred-acme-shared',
         slug: 'imap-smtp',
         title: 'Team Support',
         type: 'imap_smtp',
-        fromAddress: 'support@activ.ng',
-        sendingDomain: 'activ.ng',
+        fromAddress: 'support@acme.test',
+        sendingDomain: 'acme.test',
       },
     ];
     availableEmailSendersMock.current = [
       {
-        address: 'israeliyanda@activ.ng',
-        credentialId: 'cred-activ-shared',
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme-shared',
         connectorSlug: 'imap-smtp',
         kind: 'user',
-        label: 'israeliyanda@activ.ng',
+        label: 'alice@acme.test',
       },
       {
-        address: 'support@activ.ng',
-        credentialId: 'cred-activ-shared',
+        address: 'support@acme.test',
+        credentialId: 'cred-acme-shared',
         connectorSlug: 'imap-smtp',
         kind: 'mailbox',
-        label: 'Team Support <support@activ.ng>',
-        sendingDomain: 'activ.ng',
+        label: 'Team Support <support@acme.test>',
+        sendingDomain: 'acme.test',
       },
     ];
 
@@ -1148,7 +1148,7 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
 
     expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
     expect(
-      screen.getByText('From: Team Support <support@activ.ng>'),
+      screen.getByText('From: Team Support <support@acme.test>'),
     ).toBeInTheDocument();
 
     await view.user.type(
@@ -1159,7 +1159,7 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
     expect(composeMock.mock.calls[0]?.[0]?.from).toBeUndefined();
     expect(composeMock.mock.calls[0]?.[0]?.credentialId).toBe(
-      'cred-activ-shared',
+      'cred-acme-shared',
     );
   });
 });

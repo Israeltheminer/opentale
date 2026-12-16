@@ -74,16 +74,16 @@ function sqlDoubleTag(
 }
 
 const RESEND_PERSONAL_CRED: StoredCredential = {
-  id: 'cred-activ',
+  id: 'cred-acme',
   orgId: 'org-1',
   connectorSlug: 'imap-smtp',
-  name: 'Activ Mail (Resend)',
+  name: 'Acme Mail (SMTP)',
   status: 'active',
   isDefault: false,
   config: {
     smtpHost: 'smtp.resend.com',
     smtpPort: 587,
-    sendingDomain: 'Activ.NG',
+    sendingDomain: 'Acme.TEST',
   },
 };
 
@@ -94,44 +94,44 @@ const SUPPORT_CRED: StoredCredential = {
   name: 'General Support',
   status: 'active',
   isDefault: true,
-  config: { fromAddress: 'hello@support.activ.ng' },
+  config: { fromAddress: 'hello@support.acme.test' },
 };
 
 describe('personal email senders & anti-spoofing [CONV-R25]', () => {
-  it('resolves a member own @activ.ng sender alongside shared mailboxes and rejects teammate spoofing', async () => {
+  it('resolves a member own @acme.test sender alongside shared mailboxes and rejects teammate spoofing', async () => {
     const sql = sqlDouble([SUPPORT_CRED, RESEND_PERSONAL_CRED]);
 
-    const israelSenders = await resolveAvailableSendersForUser(sql, {
+    const aliceSenders = await resolveAvailableSendersForUser(sql, {
       organizationId: 'org-1',
-      userId: 'u-israel',
-      userEmail: 'IsraelIyanda@activ.ng',
+      userId: 'u-alice',
+      userEmail: 'Alice@acme.test',
     });
     expect(
-      israelSenders.map((s) => [s.kind, s.credentialId, s.address]),
+      aliceSenders.map((s) => [s.kind, s.credentialId, s.address]),
     ).toEqual([
-      ['user', 'cred-activ', 'israeliyanda@activ.ng'],
-      ['mailbox', 'cred-support', 'hello@support.activ.ng'],
+      ['user', 'cred-acme', 'alice@acme.test'],
+      ['mailbox', 'cred-support', 'hello@support.acme.test'],
     ]);
 
     await expect(
       assertSenderAllowed(sql, {
         organizationId: 'org-1',
-        userId: 'u-israel',
-        userEmail: 'israeliyanda@activ.ng',
-        credentialId: 'cred-activ',
+        userId: 'u-alice',
+        userEmail: 'alice@acme.test',
+        credentialId: 'cred-acme',
         connectorName: 'imap-smtp',
-        from: 'israeliyanda@activ.ng',
+        from: 'alice@acme.test',
       }),
     ).resolves.toBeUndefined();
 
     await expect(
       assertSenderAllowed(sql, {
         organizationId: 'org-1',
-        userId: 'u-israel',
-        userEmail: 'israeliyanda@activ.ng',
-        credentialId: 'cred-activ',
+        userId: 'u-alice',
+        userEmail: 'alice@acme.test',
+        credentialId: 'cred-acme',
         connectorName: 'imap-smtp',
-        from: 'favourdowolemi@activ.ng',
+        from: 'bob@acme.test',
       }),
     ).rejects.toMatchObject({ code: 'sender_not_allowed', status: 403 });
 
@@ -147,7 +147,7 @@ describe('personal email senders & anti-spoofing [CONV-R25]', () => {
         organizationId: 'org-1',
         userId: 'u-sam',
         userEmail: 'sam@gmail.com',
-        credentialId: 'cred-activ',
+        credentialId: 'cred-acme',
         connectorName: 'imap-smtp',
         from: 'sam@gmail.com',
       }),
@@ -171,9 +171,9 @@ describe('personal email senders & anti-spoofing [CONV-R25]', () => {
     await expect(
       loadVerifiedSendersForCredential(sql, {
         organizationId: 'org-1',
-        credentialId: 'cred-activ',
+        credentialId: 'cred-acme',
       }),
-    ).resolves.toEqual({ domains: ['activ.ng'], addresses: [] });
+    ).resolves.toEqual({ domains: ['acme.test'], addresses: [] });
 
     await expect(
       loadVerifiedSendersForCredential(sql, {
@@ -185,8 +185,8 @@ describe('personal email senders & anti-spoofing [CONV-R25]', () => {
     expect(
       configuredSendingDomain({ sendingDomain: 'gmail.com' }),
     ).toBeUndefined();
-    expect(configuredSendingDomain({ sendingDomain: 'Activ.NG' })).toBe(
-      'activ.ng',
+    expect(configuredSendingDomain({ sendingDomain: 'Acme.TEST' })).toBe(
+      'acme.test',
     );
   });
 
@@ -200,28 +200,28 @@ describe('personal email senders & anti-spoofing [CONV-R25]', () => {
         status: 'active',
         isDefault: true,
         config: {
-          sendingDomain: 'Activ.NG',
-          fromAddress: 'support@activ.ng',
+          sendingDomain: 'Acme.TEST',
+          fromAddress: 'support@acme.test',
         },
       },
     ]);
 
     const senders = await resolveAvailableSendersForUser(sql, {
       organizationId: 'org-1',
-      userId: 'u-israel',
-      userEmail: 'israeliyanda@activ.ng',
+      userId: 'u-alice',
+      userEmail: 'alice@acme.test',
     });
     expect(senders).toEqual([
       expect.objectContaining({
         kind: 'user',
         credentialId: 'cred-both',
-        address: 'israeliyanda@activ.ng',
+        address: 'alice@acme.test',
       }),
       expect.objectContaining({
         kind: 'mailbox',
         credentialId: 'cred-both',
-        address: 'support@activ.ng',
-        sendingDomain: 'activ.ng',
+        address: 'support@acme.test',
+        sendingDomain: 'acme.test',
       }),
     ]);
   });

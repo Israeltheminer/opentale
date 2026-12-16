@@ -914,7 +914,7 @@ describe('conversations door — team assignment', () => {
 describe('POST /conversations/inbound-email', () => {
   const validPayload = {
     from: { address: 'client@example.com' },
-    to: 'israeliyanda@activ.ng',
+    to: 'alice@acme.test',
     subject: 'Timestamp bounds',
     text: 'Hello',
   };

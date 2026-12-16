@@ -284,19 +284,19 @@ describe('ingestInboundEmail', () => {
     const state: MockState = {
       credentials: [
         {
-          id: 'cred-activ',
+          id: 'cred-acme',
           orgId: 'org-1',
           connectorSlug: 'imap-smtp',
           status: 'active',
-          config: { sendingDomain: 'activ.ng' },
+          config: { sendingDomain: 'acme.test' },
         },
       ],
       members: [
         {
           orgId: 'org-1',
-          userId: 'user-israel',
+          userId: 'user-alice',
           role: 'owner',
-          email: 'israeliyanda@activ.ng',
+          email: 'alice@acme.test',
         },
       ],
       contacts: [],
@@ -308,24 +308,24 @@ describe('ingestInboundEmail', () => {
     const first = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'Client@Example.com', name: 'Alex Client' },
-      to: 'IsraelIyanda@activ.ng',
+      to: 'Alice@acme.test',
       subject: 'Project quote',
-      text: 'Hello Israel',
+      text: 'Hello Alice',
       messageId: '<Inbound-1@example.com>',
     });
 
     expect(first.deduplicated).toBe(false);
-    expect(first.assigneeUserId).toBe('user-israel');
+    expect(first.assigneeUserId).toBe('user-alice');
     expect(state.conversations).toHaveLength(1);
-    expect(state.conversations[0]?.assigneeUserId).toBe('user-israel');
+    expect(state.conversations[0]?.assigneeUserId).toBe('user-alice');
     expect(state.contacts).toHaveLength(1);
 
     const duplicate = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'client@example.com' },
-      to: 'israeliyanda@activ.ng',
+      to: 'alice@acme.test',
       subject: 'Project quote',
-      text: 'Hello Israel',
+      text: 'Hello Alice',
       messageId: 'Inbound-1@example.com',
     });
     expect(duplicate.deduplicated).toBe(true);
@@ -337,11 +337,11 @@ describe('ingestInboundEmail', () => {
     const state: MockState = {
       credentials: [
         {
-          id: 'cred-activ',
+          id: 'cred-acme',
           orgId: 'org-1',
           connectorSlug: 'imap-smtp',
           status: 'active',
-          config: { sendingDomain: 'activ.ng' },
+          config: { sendingDomain: 'acme.test' },
         },
       ],
       members: [],
@@ -350,7 +350,7 @@ describe('ingestInboundEmail', () => {
         {
           id: 'conv-existing',
           orgId: 'org-1',
-          assigneeUserId: 'user-favour',
+          assigneeUserId: 'user-bob',
           externalMessageId: 'outbound-1@resend.dev',
           status: 'closed',
           lastMessageAt: 1000,
@@ -372,7 +372,7 @@ describe('ingestInboundEmail', () => {
     const reply = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'partner@external.org' },
-      to: 'favourdowolemi@activ.ng',
+      to: 'bob@acme.test',
       subject: 'Re: Partnership',
       text: 'Sounds good!',
       messageId: '<reply-2@external.org>',
@@ -381,7 +381,7 @@ describe('ingestInboundEmail', () => {
 
     expect(reply.deduplicated).toBe(false);
     expect(reply.conversationId).toBe('conv-existing');
-    expect(reply.assigneeUserId).toBe('user-favour');
+    expect(reply.assigneeUserId).toBe('user-bob');
     expect(state.conversations).toHaveLength(1);
     expect(state.messages).toHaveLength(2);
   });
@@ -395,7 +395,7 @@ describe('ingestInboundEmail', () => {
         {
           id: 'conv-direct',
           orgId: 'org-1',
-          assigneeUserId: 'user-israel',
+          assigneeUserId: 'user-alice',
           externalMessageId: 'msg-a@example.com',
           status: 'open',
           lastMessageAt: 1000,
@@ -405,7 +405,7 @@ describe('ingestInboundEmail', () => {
         {
           id: 'conv-ancestor',
           orgId: 'org-1',
-          assigneeUserId: 'user-favour',
+          assigneeUserId: 'user-bob',
           externalMessageId: 'msg-b@example.com',
           status: 'open',
           lastMessageAt: 2000,
@@ -437,7 +437,7 @@ describe('ingestInboundEmail', () => {
     const reply = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'partner@external.org' },
-      to: 'israeliyanda@activ.ng',
+      to: 'alice@acme.test',
       subject: 'Re: Thread order',
       text: 'Reply to A',
       messageId: '<reply-order@external.org>',
@@ -446,13 +446,13 @@ describe('ingestInboundEmail', () => {
     });
 
     expect(reply.conversationId).toBe('conv-direct');
-    expect(reply.assigneeUserId).toBe('user-israel');
+    expect(reply.assigneeUserId).toBe('user-alice');
 
     // When In-Reply-To is missing, falls back to References.
     const fallbackReply = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'partner@external.org' },
-      to: 'israeliyanda@activ.ng',
+      to: 'alice@acme.test',
       subject: 'Re: Fallback',
       text: 'Reply to missing direct parent',
       messageId: '<reply-fallback@external.org>',
@@ -461,7 +461,7 @@ describe('ingestInboundEmail', () => {
     });
 
     expect(fallbackReply.conversationId).toBe('conv-ancestor');
-    expect(fallbackReply.assigneeUserId).toBe('user-favour');
+    expect(fallbackReply.assigneeUserId).toBe('user-bob');
   });
 
   it('resolves new conversations from blocked senders as spam [CONV-R24]', async () => {
@@ -470,9 +470,9 @@ describe('ingestInboundEmail', () => {
       members: [
         {
           orgId: 'org-1',
-          userId: 'user-israel',
+          userId: 'user-alice',
           role: 'owner',
-          email: 'israeliyanda@activ.ng',
+          email: 'alice@acme.test',
         },
       ],
       contacts: [],
@@ -485,7 +485,7 @@ describe('ingestInboundEmail', () => {
     const result = await ingestInboundEmail(sql, {
       organizationId: 'org-1',
       from: { address: 'Spammer@Bad.Example' },
-      to: 'israeliyanda@activ.ng',
+      to: 'alice@acme.test',
       subject: 'Buy now',
       text: 'Spam body',
       messageId: '<spam-1@bad.example>',
@@ -510,7 +510,7 @@ describe('ingestInboundEmail', () => {
                 {
                   id: 'conv-existing',
                   orgId: 'org-1',
-                  assigneeUserId: 'user-israel',
+                  assigneeUserId: 'user-alice',
                   externalMessageId: 'parent@example.com',
                   status: 'open',
                   lastMessageAt: 1000,
@@ -547,7 +547,7 @@ describe('ingestInboundEmail', () => {
             state.conversations.push({
               id: winnerConvId,
               orgId: 'org-1',
-              assigneeUserId: 'user-israel',
+              assigneeUserId: 'user-alice',
               externalMessageId: 'race-msg@example.com',
               status: 'open',
               lastMessageAt: null,
@@ -567,7 +567,7 @@ describe('ingestInboundEmail', () => {
       const res = await ingestInboundEmail(sqlDouble(state), {
         organizationId: 'org-1',
         from: { address: 'client@example.com' },
-        to: 'israeliyanda@activ.ng',
+        to: 'alice@acme.test',
         subject: 'Concurrent delivery',
         text: 'Hello',
         messageId: '<race-msg@example.com>',
@@ -577,7 +577,7 @@ describe('ingestInboundEmail', () => {
       expect(res).toEqual({
         conversationId: winnerConvId,
         messageId: 'msg-winner',
-        assigneeUserId: 'user-israel',
+        assigneeUserId: 'user-alice',
         deduplicated: true,
       });
     }
@@ -600,7 +600,7 @@ describe('ingestInboundEmail', () => {
       ingestInboundEmail(sqlDouble(errState), {
         organizationId: 'org-1',
         from: { address: 'client@example.com' },
-        to: 'israeliyanda@activ.ng',
+        to: 'alice@acme.test',
         subject: 'Error',
         text: 'Hello',
         messageId: '<err@example.com>',

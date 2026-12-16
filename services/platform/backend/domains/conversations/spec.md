@@ -250,13 +250,13 @@ threads are unchanged. `CONV-R15` is the API mirror-close rule, not this.
 ### CONV-R25 · Personal email sending is restricted to a member's own address
 
 When an organization configures an active SMTP mailbox credential with a non-public
-`sendingDomain` (such as `activ.ng`), any member whose Tale account email is on that
+`sendingDomain` (such as `acme.test`), any member whose Tale account email is on that
 domain sees their own address in the composer Inbox picker and can send as themselves. Sending
 as another teammate's personal address or from an unconfigured domain is refused
 (`sender_not_allowed`).
 
-- **Example**: Israel (`israeliyanda@activ.ng`) belongs to an org with an active SMTP credential (`sendingDomain = 'activ.ng'`) → he sees `israeliyanda@activ.ng` in his Inbox picker and is refused (`403`) if he tries `favourdowolemi@activ.ng`.
-- **Example**: Sam (`sam@gmail.com`) belongs to the same org → `sam@gmail.com` is not offered, and sending as `sam@gmail.com` or `israeliyanda@activ.ng` is refused.
+- **Example**: Alice (`alice@acme.test`) belongs to an org with an active SMTP credential (`sendingDomain = 'acme.test'`) → she sees `alice@acme.test` in her Inbox picker and is refused (`403`) if she tries `bob@acme.test`.
+- **Example**: Sam (`sam@gmail.com`) belongs to the same org → `sam@gmail.com` is not offered, and sending as `sam@gmail.com` or `alice@acme.test` is refused.
 
 ## Routing
 

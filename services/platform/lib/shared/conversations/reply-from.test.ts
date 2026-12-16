@@ -170,18 +170,14 @@ describe('resolveReplyFrom', () => {
 
   it('allows a cross-domain sender when present in verifiedSenders', () => {
     const allowlist = {
-      domains: ['activ.ng'],
+      domains: ['acme.test'],
       addresses: ['admin@other.org'],
     };
     expect(
-      resolveReplyFrom(
-        'israeliyanda@activ.ng',
-        'hello@support.activ.ng',
-        allowlist,
-      ),
-    ).toBe('israeliyanda@activ.ng');
+      resolveReplyFrom('alice@acme.test', 'hello@support.acme.test', allowlist),
+    ).toBe('alice@acme.test');
     expect(
-      resolveReplyFrom('admin@other.org', 'hello@support.activ.ng', allowlist),
+      resolveReplyFrom('admin@other.org', 'hello@support.acme.test', allowlist),
     ).toBe('admin@other.org');
   });
 
@@ -194,9 +190,9 @@ describe('resolveReplyFrom', () => {
     expect(
       resolveReplyFrom(
         'stranger@gmail.com',
-        'hello@support.activ.ng',
+        'hello@support.acme.test',
         allowlist,
       ),
-    ).toBe('hello@support.activ.ng');
+    ).toBe('hello@support.acme.test');
   });
 });
