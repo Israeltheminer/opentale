@@ -414,6 +414,9 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
             ? { displayName: args.displayName.trim() }
             : {}),
           ...(typeof args.scope === 'string' ? { scope: args.scope } : {}),
+          ...(typeof args.ownerUserId === 'string' && args.ownerUserId.trim()
+            ? { ownerUserId: args.ownerUserId.trim() }
+            : {}),
         },
       }).then((body) => body.sender),
     invalidate: invalidateConversations,

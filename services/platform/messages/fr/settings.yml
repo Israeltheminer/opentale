@@ -452,10 +452,12 @@ connectors:
       d’ajouter des expéditeurs vérifiés.
     kindLabel: Type
     kindDomain: Domaine d’envoi
-    kindAddress: Adresse partagée
+    kindAddress: Adresse e-mail
     valueLabel: Domaine ou adresse
     domainPlaceholder: activ.ng
     addressPlaceholder: admin@activ.ng
+    assignLabel: Membre autorisé
+    assignOrg: Toute l’organisation (partagée)
     credentialLabel: Boîte SMTP
     credentialPlaceholder: Sélectionner une boîte SMTP
     add: Ajouter un expéditeur
@@ -470,6 +472,8 @@ connectors:
       failed: Échec
     domainHint: Les membres dont l’e-mail Tale correspond à @{domain} peuvent envoyer depuis leur propre adresse.
     sharedHint: Disponible pour tous les membres autorisés à rédiger des e-mails.
+    assignedHint: Attribuée à {member}.
+    assignedMemberFallback: membre attribué
     created: Expéditeur ajouté. Clique sur Vérifier le DNS une fois l’enregistrement SPF actif.
     verifiedToast: DNS de l’expéditeur vérifié.
     verificationFailedToast: La vérification DNS n’a trouvé aucun enregistrement SPF valide.

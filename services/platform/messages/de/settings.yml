@@ -439,10 +439,12 @@ connectors:
       verifizierte Absender hinzufügst.
     kindLabel: Typ
     kindDomain: Absenderdomain
-    kindAddress: Geteilte Adresse
+    kindAddress: E-Mail-Adresse
     valueLabel: Domain oder Adresse
     domainPlaceholder: activ.ng
     addressPlaceholder: admin@activ.ng
+    assignLabel: Berechtigtes Mitglied
+    assignOrg: Alle in der Organisation (geteilt)
     credentialLabel: SMTP-Postfach
     credentialPlaceholder: SMTP-Postfach wählen
     add: Absender hinzufügen
@@ -457,6 +459,8 @@ connectors:
       failed: Prüfung fehlgeschlagen
     domainHint: Mitglieder mit einer Tale-Adresse unter @{domain} können mit ihrer eigenen Adresse senden.
     sharedHint: Für alle Mitglieder verfügbar, die E-Mails verfassen dürfen.
+    assignedHint: Zugewiesen an {member}.
+    assignedMemberFallback: zugewiesenes Mitglied
     created: Absender hinzugefügt. Klicke auf DNS prüfen, sobald der SPF-Eintrag aktiv ist.
     verifiedToast: Absender-DNS verifiziert.
     verificationFailedToast: Die DNS-Prüfung hat keinen gültigen SPF-Eintrag gefunden.

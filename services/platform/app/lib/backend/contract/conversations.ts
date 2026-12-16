@@ -56,6 +56,7 @@ export interface ConversationsContract {
       value: string;
       displayName?: string;
       scope?: 'org' | 'self';
+      ownerUserId?: string;
     };
     returns: {
       id: string;

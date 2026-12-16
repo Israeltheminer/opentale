@@ -406,4 +406,87 @@ describe('email senders registry & authorization', () => {
       }),
     ).rejects.toMatchObject({ code: 'public_email_domain', status: 400 });
   });
+
+  it('assigns a personal @activ.ng sender address to a Gmail-authenticated member while blocking teammates from spoofing it', async () => {
+    const { sql } = sqlDouble({
+      credentials: [SMTP_CRED],
+      senders: [
+        {
+          id: 's-admin',
+          orgId: 'org-1',
+          credentialId: 'cred-smtp',
+          kind: 'address',
+          value: 'admin@activ.ng',
+          displayName: 'Activ Admin',
+          scope: 'org',
+          ownerUserId: null,
+          verificationStatus: 'verified',
+          verificationError: null,
+          verifiedAtMs: 1_000,
+          createdBy: 'u-israel',
+          createdAtMs: 1_000,
+          updatedAtMs: 1_000,
+        },
+        {
+          id: 's-favour',
+          orgId: 'org-1',
+          credentialId: 'cred-smtp',
+          kind: 'address',
+          value: 'favourdowolemi@activ.ng',
+          displayName: null,
+          scope: 'self',
+          ownerUserId: 'user-favour',
+          verificationStatus: 'verified',
+          verificationError: null,
+          verifiedAtMs: 1_000,
+          createdBy: 'u-israel',
+          createdAtMs: 1_000,
+          updatedAtMs: 1_000,
+        },
+      ],
+    });
+
+    const favourSenders = await resolveAvailableSendersForUser(sql, {
+      organizationId: 'org-1',
+      userId: 'user-favour',
+      userEmail: 'favourdowolemi@gmail.com',
+    });
+    expect(favourSenders.map((s) => [s.kind, s.address])).toEqual([
+      ['user', 'favourdowolemi@activ.ng'],
+      ['shared', 'admin@activ.ng'],
+      ['mailbox', 'hello@support.activ.ng'],
+    ]);
+
+    await expect(
+      assertSenderAllowed(sql, {
+        organizationId: 'org-1',
+        userId: 'user-favour',
+        userEmail: 'favourdowolemi@gmail.com',
+        credentialId: 'cred-smtp',
+        connectorName: 'imap-smtp',
+        from: 'favourdowolemi@activ.ng',
+      }),
+    ).resolves.toBeUndefined();
+
+    const israelSenders = await resolveAvailableSendersForUser(sql, {
+      organizationId: 'org-1',
+      userId: 'user-israel',
+      userEmail: 'israeliyanda5@gmail.com',
+    });
+    expect(israelSenders.map((s) => [s.kind, s.address])).toEqual([
+      ['shared', 'admin@activ.ng'],
+      ['mailbox', 'hello@support.activ.ng'],
+    ]);
+
+    await expect(
+      assertSenderAllowed(sql, {
+        organizationId: 'org-1',
+        userId: 'user-israel',
+        userEmail: 'israeliyanda5@gmail.com',
+        credentialId: 'cred-smtp',
+        connectorName: 'imap-smtp',
+        from: 'favourdowolemi@activ.ng',
+      }),
+    ).rejects.toMatchObject({ code: 'sender_not_allowed', status: 403 });
+  });
 });

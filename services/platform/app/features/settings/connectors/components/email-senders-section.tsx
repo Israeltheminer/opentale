@@ -15,6 +15,7 @@ import { CheckCircle2, MailCheck, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { SettingsSection } from '@/app/features/settings/components/settings-section';
+import { useMembers } from '@/app/features/settings/organization/hooks/queries';
 import type { ItemOf } from '@/app/lib/backend/contract';
 import { useT } from '@/lib/i18n/client';
 
@@ -44,6 +45,7 @@ export function EmailSendersSection({
     [credentials],
   );
   const sendersQuery = useEmailSenders(organizationId);
+  const { members } = useMembers(organizationId);
   const createSender = useCreateEmailSender();
   const verifySender = useVerifyEmailSender();
   const deleteSender = useDeleteEmailSender();
@@ -51,6 +53,7 @@ export function EmailSendersSection({
   const [kind, setKind] = useState<'domain' | 'address'>('domain');
   const [value, setValue] = useState('');
   const [credentialId, setCredentialId] = useState('');
+  const [assignee, setAssignee] = useState('__org__');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -90,21 +93,42 @@ export function EmailSendersSection({
     [smtpCredentials],
   );
 
+  const memberByUserId = useMemo(
+    () => new Map((members ?? []).map((member) => [member.userId, member])),
+    [members],
+  );
+
+  const assigneeOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      { value: '__org__', label: t('connectors.emailSenders.assignOrg') },
+      ...(members ?? []).map((member) => ({
+        value: member.userId,
+        label: member.displayName || member.email || member.userId,
+        description:
+          member.displayName && member.email ? member.email : undefined,
+      })),
+    ],
+    [members, t],
+  );
+
   const handleAdd = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = value.trim();
     if (!trimmed || !credentialId) return;
+    const isAssignedMember = kind === 'address' && assignee !== '__org__';
     createSender.mutate(
       {
         organizationId,
         credentialId,
         kind,
         value: trimmed,
-        scope: 'org',
+        scope: isAssignedMember ? 'self' : 'org',
+        ...(isAssignedMember ? { ownerUserId: assignee } : {}),
       },
       {
         onSuccess: () => {
           setValue('');
+          setAssignee('__org__');
           toast({
             title: t('connectors.emailSenders.created'),
             variant: 'success',
@@ -173,12 +197,21 @@ export function EmailSendersSection({
         ) : (
           <form onSubmit={handleAdd}>
             <div className="border-border bg-card rounded-lg border p-4">
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div
+                className={
+                  kind === 'address'
+                    ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-4'
+                    : 'grid gap-3 sm:grid-cols-3'
+                }
+              >
                 <SearchableSelect
                   label={t('connectors.emailSenders.kindLabel')}
                   value={kind}
                   onValueChange={(next) => {
-                    if (next === 'domain' || next === 'address') setKind(next);
+                    if (next === 'domain' || next === 'address') {
+                      setKind(next);
+                      if (next === 'domain') setAssignee('__org__');
+                    }
                   }}
                   options={kindOptions}
                   aria-label={t('connectors.emailSenders.kindLabel')}
@@ -194,6 +227,15 @@ export function EmailSendersSection({
                   }
                   disabled={createSender.isPending}
                 />
+                {kind === 'address' && (
+                  <SearchableSelect
+                    label={t('connectors.emailSenders.assignLabel')}
+                    value={assignee}
+                    onValueChange={(next) => setAssignee(next || '__org__')}
+                    options={assigneeOptions}
+                    aria-label={t('connectors.emailSenders.assignLabel')}
+                  />
+                )}
                 <SearchableSelect
                   label={t('connectors.emailSenders.credentialLabel')}
                   value={credentialId || null}
@@ -273,7 +315,23 @@ export function EmailSendersSection({
                         ? t('connectors.emailSenders.domainHint', {
                             domain: sender.value,
                           })
-                        : t('connectors.emailSenders.sharedHint')}
+                        : sender.scope === 'self'
+                          ? t('connectors.emailSenders.assignedHint', {
+                              member: (() => {
+                                const assignedMember = sender.ownerUserId
+                                  ? memberByUserId.get(sender.ownerUserId)
+                                  : undefined;
+                                return (
+                                  assignedMember?.displayName ||
+                                  assignedMember?.email ||
+                                  sender.ownerUserId ||
+                                  t(
+                                    'connectors.emailSenders.assignedMemberFallback',
+                                  )
+                                );
+                              })(),
+                            })
+                          : t('connectors.emailSenders.sharedHint')}
                       {sender.credentialName
                         ? ` · ${sender.credentialName}`
                         : ''}

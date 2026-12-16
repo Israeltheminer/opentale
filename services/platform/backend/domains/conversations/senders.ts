@@ -462,10 +462,24 @@ export async function resolveAvailableSendersForUser(
   }
 
   for (const row of activeVerified) {
-    if (row.kind !== 'address') continue;
+    if (row.kind !== 'address' || row.scope !== 'self') continue;
     if (!canMemberUseAddressRow(row, args.userId, normalizedUserEmail)) {
       continue;
     }
+    const cred = credentialById.get(row.credentialId);
+    if (!cred) continue;
+    pushSender({
+      address: row.value,
+      ...(row.displayName ? { displayName: row.displayName } : {}),
+      credentialId: cred.id,
+      connectorSlug: cred.connectorSlug,
+      kind: 'user',
+      label: row.displayName ? `${row.displayName} <${row.value}>` : row.value,
+    });
+  }
+
+  for (const row of activeVerified) {
+    if (row.kind !== 'address' || row.scope !== 'org') continue;
     const cred = credentialById.get(row.credentialId);
     if (!cred) continue;
     pushSender({
