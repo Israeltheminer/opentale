@@ -55,6 +55,10 @@ compose:
   contactExistsSelected: Already a contact — selected it
   inboxLabel: Inbox
   inboxPlaceholder: Select an inbox
+  inboxSearch: Search inboxes
+  inboxPersonalSection: Personal
+  inboxSharedSection: Shared inboxes
+  inboxPersonalBadge: Personal
   fromLabel: From
   fromDomainHint: Any address at {domain}
   fromLocalPlaceholder: support

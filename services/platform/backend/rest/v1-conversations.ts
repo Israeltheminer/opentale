@@ -1,3 +1,4 @@
+import { epochMsSchema } from '@tale/shared/schemas/epoch-ms';
 import { Hono, type Context } from 'hono';
 import type { Sql } from 'postgres';
 import { z } from 'zod';
@@ -23,8 +24,10 @@ import {
   retryApiDeliveryForSource,
   synchronizeConversation,
 } from '../domains/conversations/api-sync.ts';
+import { ingestInboundEmail } from '../domains/conversations/inbound.ts';
 import {
   viewerCanWrite,
+  viewerIsAdmin,
   type ConversationSourceOwner,
   type IntegrationViewer,
 } from '../domains/conversations/service.ts';
@@ -402,6 +405,46 @@ export function createConversationRestRoutes(deps: {
       if (error instanceof FileError && error.status === 413) {
         return c.json({ error: error.message, code: 'BODY_TOO_LARGE' }, 413);
       }
+      return domainErrorResponse(c, error);
+    }
+  });
+
+  const inboundEmailSchema = z.object({
+    credentialId: z.string().min(1).max(128).optional(),
+    from: z.object({
+      address: z.string().email().max(320),
+      name: z.string().max(200).optional(),
+    }),
+    to: z.string().email().max(320),
+    cc: z.array(z.string().email().max(320)).max(50).optional(),
+    subject: z.string().max(1000).optional(),
+    text: z.string().max(500_000).optional(),
+    html: z.string().max(1_000_000).optional(),
+    messageId: z.string().min(1).max(500).optional(),
+    inReplyTo: z.string().max(500).optional(),
+    references: z.string().max(4000).optional(),
+    receivedAtMs: epochMsSchema.optional(),
+  });
+
+  app.post('/conversations/inbound-email', async (c) => {
+    if (!viewerIsAdmin(c.get('role'))) {
+      return c.json(
+        {
+          error: 'Only admin API keys can ingest inbound email.',
+          code: 'ROLE_FORBIDDEN',
+        },
+        403,
+      );
+    }
+    const body = await parseBody(c, inboundEmailSchema);
+    if (body instanceof Response) return body;
+    try {
+      const result = await ingestInboundEmail(deps.sql, {
+        organizationId: c.get('organizationId'),
+        ...body,
+      });
+      return c.json(result, result.deduplicated ? 200 : 201);
+    } catch (error) {
       return domainErrorResponse(c, error);
     }
   });

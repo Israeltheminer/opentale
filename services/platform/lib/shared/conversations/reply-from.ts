@@ -104,23 +104,54 @@ export function mailboxSideAddress(
   return inboundRecipientAddress(metadata);
 }
 
+/** Verified sender domains and exact addresses linked to a mailbox credential. */
+export interface VerifiedSenderAllowlist {
+  readonly domains: readonly string[];
+  readonly addresses: readonly string[];
+}
+
+/**
+ * Whether `address` is authorized by an organization's verified sender
+ * allowlist (exact address or non-public domain match).
+ */
+export function isVerifiedSender(
+  address: string,
+  allowlist: VerifiedSenderAllowlist | undefined,
+): boolean {
+  if (!allowlist) return false;
+  const normalized = address.trim().toLowerCase();
+  if (normalized === '') return false;
+  const domain = emailDomain(normalized);
+  if (domain === '' || isPublicEmailDomain(domain)) return false;
+  return (
+    allowlist.addresses.some(
+      (entry) => entry.trim().toLowerCase() === normalized,
+    ) ||
+    allowlist.domains.some((entry) => entry.trim().toLowerCase() === domain)
+  );
+}
+
 /**
  * Choose the reply From: the address the customer wrote to (`inboundFrom`) when
- * it is the same address or a same-domain alias on a non-public domain;
- * otherwise the configured `fallbackFrom`. The domain guard avoids an
- * unverified From the SMTP provider (e.g. Resend, verified per domain) would
- * reject — and avoids treating every `@gmail.com` To as a From for a connected
- * Gmail mailbox.
+ * it is the same address, a same-domain alias on a non-public domain, or
+ * present in `verifiedSenders` for this credential; otherwise the configured
+ * `fallbackFrom`. The domain guard avoids an unverified From the SMTP provider
+ * (e.g. Resend, verified per domain) would reject — and avoids treating every
+ * `@gmail.com` To as a From for a connected Gmail mailbox.
  */
 export function resolveReplyFrom(
   inboundFrom: string | undefined,
   fallbackFrom: string,
+  verifiedSenders?: VerifiedSenderAllowlist,
 ): string {
   if (!inboundFrom) return fallbackFrom;
   if (inboundFrom.toLowerCase() === fallbackFrom.toLowerCase()) {
     return inboundFrom;
   }
-  return sameMailboxAliasDomain(inboundFrom, fallbackFrom)
+  if (sameMailboxAliasDomain(inboundFrom, fallbackFrom)) {
+    return inboundFrom;
+  }
+  return isVerifiedSender(inboundFrom, verifiedSenders)
     ? inboundFrom
     : fallbackFrom;
 }

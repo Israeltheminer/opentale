@@ -137,9 +137,9 @@ describe('a connector credential refusal names its values beside its code', () =
       smtpHost: 'smtp.example.com',
     };
 
-    expect(imap({ smtpHost: 'smtp.example.com' })).toMatchObject({
+    expect(imap({ imapHost: 'imap.example.com' })).toMatchObject({
       code: 'CREDENTIAL_CONFIG_REQUIRED',
-      data: { connector: 'imap-smtp', field: 'imapHost', reason: 'required' },
+      data: { connector: 'imap-smtp', field: 'smtpHost', reason: 'required' },
     });
     expect(imap({ ...hosts, imapPort: 70000 })).toMatchObject({
       code: 'CREDENTIAL_CONFIG_INVALID',

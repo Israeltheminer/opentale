@@ -56,6 +56,10 @@ compose:
   contactExistsSelected: Schon ein Kontakt — ausgewählt
   inboxLabel: Postfach
   inboxPlaceholder: Postfach auswählen
+  inboxSearch: Postfächer durchsuchen
+  inboxPersonalSection: Persönlich
+  inboxSharedSection: Geteilte Postfächer
+  inboxPersonalBadge: Persönlich
   fromLabel: Absender
   fromDomainHint: Beliebige Adresse unter {domain}
   fromLocalPlaceholder: support

@@ -76,6 +76,7 @@ interface ActiveMailCredential {
   id: Id<'connectorCredentials'>;
   name: string;
   isDefault: boolean;
+  smtpOnly?: boolean;
   mailSyncInboundSince?: number;
   mailSyncOutboundSince?: number;
   /** The emails already read at each folder's position (`readEdges`). */
@@ -1523,11 +1524,11 @@ export async function syncMailbox(
     organizationId: args.organizationId,
     connectorSlug: args.connectorSlug,
   });
-  const credentials =
+  const candidates =
     named === ''
       ? active
       : active.filter((credential) => credential.name === named);
-  if (named !== '' && credentials.length === 0) {
+  if (named !== '' && candidates.length === 0) {
     throw new Error(
       `conversation.sync_mailbox: no active ${args.connectorSlug} mailbox is named "${named}"`,
     );
@@ -1535,10 +1536,24 @@ export async function syncMailbox(
 
   // Every read goes through a connection in service: with none, each listing
   // would refuse, and there would be no row to keep a position on.
-  if (credentials.length === 0) {
+  if (candidates.length === 0) {
     throw new Error(
       `conversation.sync_mailbox: no active ${args.connectorSlug} mailbox is connected; connect one in Settings › Connectors`,
     );
+  }
+
+  const credentials = candidates.filter((credential) => !credential.smtpOnly);
+  if (named !== '' && credentials.length === 0) {
+    throw new Error(
+      `conversation.sync_mailbox: "${named}" is an outbound SMTP-only credential with no IMAP server`,
+    );
+  }
+  if (credentials.length === 0) {
+    return {
+      listed: 0,
+      inbound: emptyIngest(),
+      mailboxes: [],
+    };
   }
 
   // Each mailbox keeps its own positions on its credential row: another
@@ -1631,13 +1646,13 @@ export async function listMailboxMessages(
     );
   }
 
-  const credentials = await listActiveMailCredentials(ctx, {
+  const active = await listActiveMailCredentials(ctx, {
     organizationId: args.organizationId,
     connectorSlug: args.connectorSlug,
   });
 
   // No credential rows (mock packs / mid-setup): one pass on the default.
-  if (credentials.length === 0) {
+  if (active.length === 0) {
     const listed = await listInbox(ctx, {
       organizationId: args.organizationId,
       connectorSlug: args.connectorSlug,
@@ -1645,6 +1660,11 @@ export async function listMailboxMessages(
       mode: args.mode,
     });
     return { messages: listed };
+  }
+
+  const credentials = active.filter((credential) => !credential.smtpOnly);
+  if (credentials.length === 0) {
+    return { messages: [] };
   }
 
   const messages: Array<Record<string, unknown>> = [];

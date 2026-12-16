@@ -30,6 +30,7 @@ import {
   retrySendMessage,
   undoSendMessage,
 } from './send.ts';
+import { resolveAvailableSendersForUser } from './senders.ts';
 import {
   addMessageToConversation,
   assignConversation,
@@ -226,6 +227,15 @@ export function createConversationRoutes(deps: {
       WHERE org_id = ${c.get('orgId')} ORDER BY source LIMIT 100
     `;
     return c.json({ sources: rows.map((row) => row.source) });
+  });
+
+  app.get('/senders', async (c) => {
+    const senders = await resolveAvailableSendersForUser(deps.sql, {
+      organizationId: c.get('orgId'),
+      userId: c.get('sessionBundle').user.id,
+      userEmail: c.get('sessionBundle').user.email,
+    });
+    return c.json({ senders });
   });
 
   app.get('/:id', async (c) => {

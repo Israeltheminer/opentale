@@ -23,6 +23,7 @@ import {
   type MailAttachmentResolver,
   type MailboxConfigResolver,
   type MailTransport,
+  type MailVerifiedSendersResolver,
 } from './imap-smtp';
 import { issueImportNatives } from './issue-import';
 import { securityAlertNatives } from './issue-import-alerts';
@@ -61,6 +62,7 @@ export {
   type MailboxSelector,
   type MailMessageSummary,
   type MailTransport,
+  type MailVerifiedSendersResolver,
   type OutboundMail,
   type SmtpSession,
 } from './imap-smtp';
@@ -143,6 +145,7 @@ export interface NativeConnectorDeps {
   readonly mailAttachments: MailAttachmentResolver;
   readonly mailTransport?: MailTransport;
   readonly mailConfig?: MailboxConfigResolver;
+  readonly mailVerifiedSenders?: MailVerifiedSendersResolver;
   /** The HTTP connector's lane and outbound client. A host leaves the
    * budget out only where nothing outside a test calls an API. */
   readonly http?: HttpNativeDeps;
@@ -220,6 +223,9 @@ export function registerNativeConnectors(
       transport: deps.mailTransport ?? nodeMailTransport(),
       resolveAttachment: deps.mailAttachments,
       ...(deps.mailConfig !== undefined && { resolveConfig: deps.mailConfig }),
+      ...(deps.mailVerifiedSenders !== undefined && {
+        resolveVerifiedSenders: deps.mailVerifiedSenders,
+      }),
     }),
     ...knowledgeNatives(deps.knowledge),
     ...notifyNatives(deps.notify),

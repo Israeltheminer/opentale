@@ -20,6 +20,7 @@ import {
   type MailboxConfig,
   type MailboxQuery,
   type MailTransport,
+  type MailVerifiedSendersResolver,
   type OutboundMail,
   type SmtpSession,
 } from './imap-smtp';
@@ -220,11 +221,13 @@ function resolveAttachment(): MailAttachmentResolver & {
 function natives(
   transport: MailTransport,
   resolver: MailAttachmentResolver = resolveAttachment(),
+  resolveVerifiedSenders?: MailVerifiedSendersResolver,
 ) {
   return imapSmtpNatives({
     transport,
     resolveConfig: () => CONFIG,
     resolveAttachment: resolver,
+    ...(resolveVerifiedSenders !== undefined && { resolveVerifiedSenders }),
   });
 }
 
@@ -562,6 +565,27 @@ describe('send', () => {
     );
 
     expect(transport.log.sent[0]?.from).toBe('mailbox@example.com');
+  });
+
+  it('sends as a verified cross-domain sender linked to the credential', async () => {
+    const transport = stubTransport();
+    const resolveVerifiedSenders: MailVerifiedSendersResolver = async () => ({
+      domains: ['acme.test'],
+      addresses: ['admin@other.test'],
+    });
+    await natives(transport, resolveAttachment(), resolveVerifiedSenders)[
+      'imap-smtp.send'
+    ](
+      {
+        to: 'person@example.com',
+        from: 'alice@acme.test',
+        subject: 'Hello',
+        text: 'Hi.',
+      },
+      context(),
+    );
+
+    expect(transport.log.sent[0]?.from).toBe('alice@acme.test');
   });
 
   it('refuses a line break injected through from before opening a connection', async () => {
@@ -1055,6 +1079,25 @@ describe('mailbox configuration', () => {
   it('refuses a credential that names no server rather than guessing one', () => {
     expect(() =>
       mailboxConfigFromCredential(context({ config: {} }), 'send'),
+    ).toThrowError(expect.objectContaining({ code: 'CREDENTIAL_UNRESOLVED' }));
+  });
+
+  it('allows an SMTP-only credential for send while refusing IMAP actions', () => {
+    const smtpOnlyCtx = context({
+      config: { smtpHost: 'smtp.resend.com', smtpPort: 465 },
+      username: 'resend',
+      password: 're_test_password',
+    });
+    const sendConfig = mailboxConfigFromCredential(smtpOnlyCtx, 'send');
+    expect(sendConfig.smtp).toMatchObject({
+      host: 'smtp.resend.com',
+      port: 465,
+      secure: true,
+      user: 'resend',
+      password: 're_test_password',
+    });
+    expect(() =>
+      mailboxConfigFromCredential(smtpOnlyCtx, 'list_messages'),
     ).toThrowError(expect.objectContaining({ code: 'CREDENTIAL_UNRESOLVED' }));
   });
 });

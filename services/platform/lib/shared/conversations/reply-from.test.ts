@@ -4,6 +4,7 @@ import {
   emailDomain,
   inboundRecipientAddress,
   isPublicEmailDomain,
+  isVerifiedSender,
   mailboxSideAddress,
   resolveReplyFrom,
   sameMailboxAliasDomain,
@@ -165,5 +166,33 @@ describe('resolveReplyFrom', () => {
     expect(resolveReplyFrom('Desk@Gmail.com', 'desk@gmail.com')).toBe(
       'Desk@Gmail.com',
     );
+  });
+
+  it('allows a cross-domain sender when present in verifiedSenders', () => {
+    const allowlist = {
+      domains: ['acme.test'],
+      addresses: ['admin@other.org'],
+    };
+    expect(
+      resolveReplyFrom('alice@acme.test', 'hello@support.acme.test', allowlist),
+    ).toBe('alice@acme.test');
+    expect(
+      resolveReplyFrom('admin@other.org', 'hello@support.acme.test', allowlist),
+    ).toBe('admin@other.org');
+  });
+
+  it('rejects public domains even if mistakenly passed in verifiedSenders', () => {
+    const allowlist = {
+      domains: ['gmail.com'],
+      addresses: ['stranger@gmail.com'],
+    };
+    expect(isVerifiedSender('stranger@gmail.com', allowlist)).toBe(false);
+    expect(
+      resolveReplyFrom(
+        'stranger@gmail.com',
+        'hello@support.acme.test',
+        allowlist,
+      ),
+    ).toBe('hello@support.acme.test');
   });
 });

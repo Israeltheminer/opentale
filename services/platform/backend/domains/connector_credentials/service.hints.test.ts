@@ -252,10 +252,28 @@ describe.each(['create', 'update'] as const)(
       });
     });
 
+    it('stores an SMTP-only mailbox credential when imapHost is omitted', async () => {
+      const { sql, statements } = mailboxSql();
+      await save(sql, { smtpHost: MAILBOX_HOSTS.smtpHost });
+      const write = statements.find((statement) =>
+        statement.text.startsWith(
+          `${operation === 'create' ? 'INSERT INTO' : 'UPDATE'} app.connector_credentials`,
+        ),
+      );
+      expect(write?.values).toContainEqual({
+        smtpHost: MAILBOX_HOSTS.smtpHost,
+        imapPort: 993,
+        smtpPort: 465,
+        security: 'tls',
+        sentMailbox: 'Sent',
+        ...(operation === 'create' ? { fromAddress: 'ada@example.test' } : {}),
+      });
+    });
+
     it('still refuses a missing required host before any write', async () => {
       const { sql, statements } = mailboxSql();
       await expect(
-        save(sql, { smtpHost: MAILBOX_HOSTS.smtpHost }),
+        save(sql, { imapHost: MAILBOX_HOSTS.imapHost }),
       ).rejects.toMatchObject({
         code: 'CREDENTIAL_CONFIG_REQUIRED',
       });

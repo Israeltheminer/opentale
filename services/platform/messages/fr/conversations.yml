@@ -57,6 +57,10 @@ compose:
   contactExistsSelected: Déjà un contact — sélectionné
   inboxLabel: Boîte
   inboxPlaceholder: Sélectionne une boîte
+  inboxSearch: Rechercher une boîte
+  inboxPersonalSection: Personnel
+  inboxSharedSection: Boîtes partagées
+  inboxPersonalBadge: Personnel
   fromLabel: Expéditeur
   fromDomainHint: N'importe quelle adresse sur {domain}
   fromLocalPlaceholder: support

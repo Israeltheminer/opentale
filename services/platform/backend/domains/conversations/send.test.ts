@@ -1356,6 +1356,15 @@ describe('multi-recipient To, CC, and BCC across compose, reply, undo, and retry
       'email FROM app.contacts': [
         { organizationId: 'o1', email: 'carla@ext.test' },
       ],
+      'FROM app.connector_credentials': [
+        {
+          id: 'cred-1',
+          connectorSlug: 'imap-smtp',
+          name: 'Support',
+          isDefault: true,
+          config: { fromAddress: 'hello@acme.test' },
+        },
+      ],
       'INSERT INTO app.conversations': [{ id: 'c-new' }],
       'FROM app.conversations WHERE id = ?': [CONVERSATION],
       'INSERT INTO app.conversation_messages': [{ id: 'm-new' }],

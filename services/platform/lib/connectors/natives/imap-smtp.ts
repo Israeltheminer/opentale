@@ -28,7 +28,10 @@
 
 import { z } from 'zod/v4';
 
-import { resolveReplyFrom } from '../../shared/conversations/reply-from';
+import {
+  resolveReplyFrom,
+  type VerifiedSenderAllowlist,
+} from '../../shared/conversations/reply-from';
 import { CHAT_MAX_FILE_SIZE } from '../../shared/file-types';
 import type {
   NativeConnectorContext,
@@ -285,10 +288,16 @@ export type MailAttachmentResolver = (args: {
   storageRef: string;
 }) => Promise<{ bytes: Uint8Array; contentType?: string }>;
 
+export type MailVerifiedSendersResolver = (args: {
+  organizationId: string;
+  credentialId: string;
+}) => Promise<VerifiedSenderAllowlist>;
+
 export interface MailNativeDeps {
   readonly transport: MailTransport;
   readonly resolveConfig?: MailboxConfigResolver;
   readonly resolveAttachment: MailAttachmentResolver;
+  readonly resolveVerifiedSenders?: MailVerifiedSendersResolver;
 }
 
 // -------------------------------------------------------------------- helpers
@@ -348,14 +357,17 @@ export function mailboxConfigFromCredential(
 
   // The mail servers travel with the credential as non-secret config fields
   // (the connector declares them), never as a secret and never guessed: there
-  // is no safe default host for someone else's mail.
+  // is no safe default host for someone else's mail. Outbound-only SMTP relays
+  // (e.g. Resend) may omit `imapHost` when only `send` is used.
   const imapHost = configString(ctx, 'imapHost');
   const smtpHost = configString(ctx, 'smtpHost');
-  if (imapHost === '' || smtpHost === '') {
+  if (smtpHost === '' || (action !== 'send' && imapHost === '')) {
     throw refuse(
       'CREDENTIAL_UNRESOLVED',
       action,
-      'this mailbox credential names no IMAP / SMTP server',
+      action !== 'send' && imapHost === ''
+        ? 'this mailbox credential names no IMAP server'
+        : 'this mailbox credential names no IMAP / SMTP server',
       'set the IMAP and SMTP servers on the credential in Settings → Connectors',
     );
   }
@@ -376,6 +388,7 @@ export function mailboxConfigFromCredential(
     action,
   );
   const pinnedSent = configString(ctx, 'sentMailbox');
+  const configuredFrom = configString(ctx, 'fromAddress');
 
   return {
     imap: {
@@ -393,8 +406,12 @@ export function mailboxConfigFromCredential(
       password: useSeparateSmtp ? smtpPassword : password,
     },
     // A mailbox login is normally the address itself; when it is a bare
-    // account name the server's own domain is the only sender it can be.
-    from: user.includes('@') ? user : `${user}@${imapHost}`,
+    // account name (e.g. Resend's "resend") use fromAddress or the server host.
+    from: user.includes('@')
+      ? user
+      : configuredFrom !== ''
+        ? configuredFrom
+        : `${user}@${imapHost || smtpHost}`,
     ...(pinnedSent !== '' && { sentMailbox: pinnedSent }),
     connectTimeoutMs: CONNECT_TIMEOUT_MS,
     socketTimeoutMs: SOCKET_TIMEOUT_MS,
@@ -738,14 +755,26 @@ export function imapSmtpNatives(
     // nothing to deliver, so a text-less plain send carries an empty body; a
     // caller that sent HTML alone keeps exactly that.
     const text = parsed.text ?? (parsed.html === undefined ? '' : undefined);
+    const verifiedSenders =
+      parsed.notificationSender !== true &&
+      requestedFrom !== undefined &&
+      requestedFrom !== '' &&
+      deps.resolveVerifiedSenders &&
+      ctx.credentialId
+        ? await deps.resolveVerifiedSenders({
+            organizationId: ctx.organizationId,
+            credentialId: ctx.credentialId,
+          })
+        : undefined;
     // The From lane: a same-domain alias the Inbox chose (support@ / billing@
-    // on the mailbox's verified domain) goes out as itself; every other
-    // request is the configured From. The guard lives HERE, not in the
-    // caller, because the connector door is agent-reachable.
+    // on the mailbox's verified domain) or an org-verified sender linked to
+    // this credential goes out as itself; every other request is the
+    // configured From. The guard lives HERE, not in the caller, because the
+    // connector door is agent-reachable.
     const from =
       parsed.notificationSender === true
         ? notificationSenderFrom(config.from)
-        : resolveReplyFrom(requestedFrom, config.from);
+        : resolveReplyFrom(requestedFrom, config.from, verifiedSenders);
     // Resolve every attachment through the host's org-scoped store BEFORE the
     // SMTP session opens: a ref the org does not own is refused here, and the
     // transport only ever sees bytes.

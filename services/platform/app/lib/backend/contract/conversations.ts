@@ -13,6 +13,19 @@ export interface ConversationsContract {
     args: { organizationId: string };
     returns: string[];
   };
+  'conversations/queries:availableEmailSenders': {
+    kind: 'query';
+    args: { organizationId: string };
+    returns: Array<{
+      address: string;
+      displayName?: string;
+      credentialId: string;
+      connectorSlug: string;
+      kind: 'user' | 'mailbox';
+      label: string;
+      sendingDomain?: string;
+    }>;
+  };
   'conversations/actions:improveMessage': {
     kind: 'action';
     args: {

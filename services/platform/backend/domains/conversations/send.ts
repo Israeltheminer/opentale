@@ -41,6 +41,7 @@ import { getFileUrl } from '../files/service.ts';
 import { queueApiReply, retryApiDeliveryAudited } from './api-sync.ts';
 import { assertOwnedAttachments } from './attachment-ownership.ts';
 import { completePendingDraftInTx } from './draft.ts';
+import { assertSenderAllowed } from './senders.ts';
 import {
   assertAssignableMember,
   CONVERSATION_COLUMNS,
@@ -855,6 +856,20 @@ export async function composeEmailConversation(
   );
 
   const chosenFrom = args.from?.trim();
+  if (chosenFrom !== undefined && chosenFrom !== '') {
+    await assertSenderAllowed(sql, {
+      organizationId: args.organizationId,
+      userId: args.actor.userId,
+      ...(args.actor.email !== undefined
+        ? { userEmail: args.actor.email }
+        : {}),
+      ...(args.credentialId !== undefined
+        ? { credentialId: args.credentialId }
+        : {}),
+      connectorName: args.connectorName,
+      from: chosenFrom,
+    });
+  }
   const { html, text } = splitHtmlText(args.content);
   // ONE transaction for the conversation and its first message: a failed
   // enqueue (pg-boss down) or message insert must roll the conversation back

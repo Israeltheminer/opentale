@@ -13,7 +13,23 @@ import { render, screen } from '@/tests/utils/render';
 import { ComposeEmailPane } from './compose-email-pane';
 import type { AttachedFile } from './message-editor/types';
 
+const availableEmailSendersMock = vi.hoisted(() => ({
+  isLoading: false,
+  error: undefined as unknown,
+  retry: vi.fn(),
+  current: [] as Array<{
+    address: string;
+    displayName?: string;
+    credentialId: string;
+    connectorSlug: string;
+    kind: 'user' | 'mailbox';
+    label: string;
+    sendingDomain?: string;
+  }>,
+}));
+
 const emailConnectorsMock = vi.hoisted(() => ({
+  isLoading: false,
   error: undefined as unknown,
   retry: vi.fn(async () => undefined),
   current: [] as Array<{
@@ -22,6 +38,7 @@ const emailConnectorsMock = vi.hoisted(() => ({
     title: string;
     type: string;
     fromAddress?: string;
+    sendingDomain?: string;
   }>,
 }));
 
@@ -48,9 +65,18 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../hooks/queries', () => ({
   useEmailConnectors: () => ({
     emailConnectors: emailConnectorsMock.current,
-    isLoading: false,
+    isLoading: emailConnectorsMock.isLoading,
     error: emailConnectorsMock.error,
     retry: emailConnectorsMock.retry,
+  }),
+}));
+
+vi.mock('../hooks/use-available-email-senders', () => ({
+  useAvailableEmailSenders: () => ({
+    senders: availableEmailSendersMock.current,
+    isLoading: availableEmailSendersMock.isLoading,
+    error: availableEmailSendersMock.error,
+    retry: availableEmailSendersMock.retry,
   }),
 }));
 
@@ -209,6 +235,9 @@ const abilities = {
 // fail on purpose may leave a report behind (it clears it once checked).
 beforeEach(() => {
   editorSendFailedMock.mockClear();
+  availableEmailSendersMock.current = [];
+  availableEmailSendersMock.error = undefined;
+  availableEmailSendersMock.retry.mockClear();
 });
 
 afterEach(() => {
@@ -823,5 +852,314 @@ describe('ComposeEmailPane — a send in flight', () => {
       'bob@example.com',
     ]);
     expect(persisted.get(`${DRAFT}-cc`)).toEqual(['cc@example.com']);
+  });
+});
+
+describe('ComposeEmailPane — personal & shared inboxes', () => {
+  const DRAFT = 'compose-user-1-org-1';
+
+  beforeEach(() => {
+    persisted.clear();
+    composeMock.mockClear();
+    emailConnectorsMock.isLoading = false;
+    emailConnectorsMock.error = undefined;
+    availableEmailSendersMock.isLoading = false;
+    availableEmailSendersMock.error = undefined;
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-support',
+        slug: 'imap-smtp',
+        title: 'General Support',
+        type: 'imap_smtp',
+        fromAddress: 'hello@support.acme.test',
+      },
+    ];
+    availableEmailSendersMock.current = [
+      {
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'alice@acme.test',
+      },
+      {
+        address: 'hello@support.acme.test',
+        credentialId: 'cred-support',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'General Support <hello@support.acme.test>',
+      },
+    ];
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('defaults to personal email, hides Assign to from DOM, and places Inbox before Assign to for shared mailboxes', async () => {
+    const onSent = vi.fn();
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={onSent}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    const inboxTrigger = screen.getByRole('button', { name: /Inbox/i });
+    expect(inboxTrigger).toHaveTextContent('alice@acme.test');
+    expect(screen.queryByLabelText('Assign to')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
+
+    // Send directly as personal mail: pins assignee to self with no team.
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Direct note',
+    );
+    await checkAccessibility(view.container);
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 'org-1',
+        connectorName: 'imap-smtp',
+        credentialId: 'cred-acme',
+        assigneeUserId: 'user-1',
+        from: 'alice@acme.test',
+        subject: 'Direct note',
+      }),
+    );
+    expect(composeMock.mock.calls[0]?.[0]?.assigneeTeamId).toBeUndefined();
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalledWith('c-new'));
+  });
+
+  it('shows Assign to after Inbox when switching from personal mail to a shared inbox', async () => {
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.queryByLabelText('Assign to')).toBeNull();
+
+    await view.user.click(screen.getByRole('button', { name: /Inbox/i }));
+    expect(screen.getAllByText('Personal').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Shared inboxes')).toBeVisible();
+    expect(screen.getByText('General Support')).toBeVisible();
+
+    await view.user.click(screen.getByText('General Support'));
+
+    const inboxField = screen.getByRole('button', { name: /Inbox/i });
+    const assignField = screen.getByRole('button', { name: /Assign to/i });
+    expect(inboxField).toHaveTextContent('General Support');
+    expect(
+      inboxField.compareDocumentPosition(assignField) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Support inquiry',
+    );
+    await checkAccessibility(view.container);
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialId: 'cred-support',
+        connectorName: 'imap-smtp',
+        from: 'hello@support.acme.test',
+        subject: 'Support inquiry',
+      }),
+    );
+  });
+
+  it('preserves an SMTP-only personal credential during reconciliation and blocks send if sender query fails', async () => {
+    persisted.set(`${DRAFT}-mailbox`, 'cred-acme');
+    persisted.set(`${DRAFT}-sender`, 'alice@acme.test');
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.getByRole('button', { name: /Inbox/i })).toHaveTextContent(
+      'alice@acme.test',
+    );
+    expect(persisted.get(`${DRAFT}-mailbox`)).toBe('cred-acme');
+
+    availableEmailSendersMock.error = new Error('senders down');
+    view.rerender(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: 'Email connection unavailable' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send body' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('keeps Send disabled and rejects handleSend while sender discovery is still loading', async () => {
+    persisted.set(`${DRAFT}-mailbox`, 'cred-acme');
+    persisted.set(`${DRAFT}-sender`, 'alice@acme.test');
+    persisted.set(`${DRAFT}-team`, 'team-1');
+    persisted.set(`${DRAFT}-subject`, 'Pending draft');
+    availableEmailSendersMock.isLoading = true;
+    availableEmailSendersMock.current = [];
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-acme',
+        slug: 'imap-smtp',
+        title: 'Acme Mail',
+        type: 'imap_smtp',
+        fromAddress: 'support@acme.test',
+        sendingDomain: 'acme.test',
+      },
+    ];
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Send body' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(editorSaveMock('<p>Body</p>')).resolves.toBe(false);
+    expect(composeMock).not.toHaveBeenCalled();
+
+    availableEmailSendersMock.isLoading = false;
+    availableEmailSendersMock.current = [
+      {
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'alice@acme.test',
+      },
+      {
+        address: 'support@acme.test',
+        credentialId: 'cred-acme',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'Acme Mail <support@acme.test>',
+        sendingDomain: 'acme.test',
+      },
+    ];
+
+    view.rerender(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialId: 'cred-acme',
+        assigneeUserId: 'user-1',
+        from: 'alice@acme.test',
+      }),
+    );
+    expect(composeMock.mock.calls[0]?.[0]?.assigneeTeamId).toBeUndefined();
+  });
+
+  it('hides arbitrary From editing when a shared mailbox credential defines an explicit sendingDomain', async () => {
+    emailConnectorsMock.current = [
+      {
+        credentialId: 'cred-acme-shared',
+        slug: 'imap-smtp',
+        title: 'Team Support',
+        type: 'imap_smtp',
+        fromAddress: 'support@acme.test',
+        sendingDomain: 'acme.test',
+      },
+    ];
+    availableEmailSendersMock.current = [
+      {
+        address: 'alice@acme.test',
+        credentialId: 'cred-acme-shared',
+        connectorSlug: 'imap-smtp',
+        kind: 'user',
+        label: 'alice@acme.test',
+      },
+      {
+        address: 'support@acme.test',
+        credentialId: 'cred-acme-shared',
+        connectorSlug: 'imap-smtp',
+        kind: 'mailbox',
+        label: 'Team Support <support@acme.test>',
+        sendingDomain: 'acme.test',
+      },
+    ];
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    await view.user.click(screen.getByRole('button', { name: /Inbox/i }));
+    await view.user.click(screen.getByText('Team Support'));
+
+    expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
+    expect(
+      screen.getByText('From: Team Support <support@acme.test>'),
+    ).toBeInTheDocument();
+
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Shared inquiry',
+    );
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock.mock.calls[0]?.[0]?.from).toBeUndefined();
+    expect(composeMock.mock.calls[0]?.[0]?.credentialId).toBe(
+      'cred-acme-shared',
+    );
   });
 });

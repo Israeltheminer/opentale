@@ -153,6 +153,25 @@ export const conversationReadAdapters: Record<string, ReadAdapter> = {
         }).then((body) => body.sources),
     };
   },
+  'conversations/queries:availableEmailSenders': (args, ctx) => {
+    const orgId = orgOf(args, ctx);
+    if (orgId === undefined) return null;
+    return {
+      queryKey: backendKey(orgId, 'conversation', 'available-senders'),
+      queryFn: () =>
+        backendFetch<{
+          senders: Array<{
+            address: string;
+            displayName?: string;
+            credentialId: string;
+            connectorSlug: string;
+            kind: 'user' | 'mailbox';
+            label: string;
+            sendingDomain?: string;
+          }>;
+        }>('/conversations/senders', { orgId }).then((body) => body.senders),
+    };
+  },
   'conversations/queries:approxCountConversationsByStatus': (args, ctx) => {
     const orgId = orgOf(args, ctx);
     if (orgId === undefined) return null;

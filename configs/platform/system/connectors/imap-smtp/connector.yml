@@ -21,15 +21,21 @@ configFields:
   - key: imapHost
     label: IMAP server
     type: string
-    required: true
-    description: Hostname of the IMAP server, e.g. imap.example.com.
+    required: false
+    description: >-
+      Hostname of the IMAP server, e.g. imap.example.com. Leave blank for an
+      SMTP-only outbound relay (e.g. Resend).
     i18n:
       de:
         label: 'IMAP-Server'
-        description: 'Hostname des IMAP-Servers, etwa imap.example.com.'
+        description: >-
+          Hostname des IMAP-Servers, etwa imap.example.com. Leer lassen für
+          einen reinen ausgehenden SMTP-Relay (z. B. Resend).
       fr:
         label: 'Serveur IMAP'
-        description: 'Nom d’hôte du serveur IMAP, par exemple imap.example.com.'
+        description: >-
+          Nom d’hôte du serveur IMAP, par exemple imap.example.com. Laisser
+          vide pour un relais SMTP sortant uniquement (ex. Resend).
   - key: imapPort
     label: IMAP port
     type: number
@@ -108,6 +114,20 @@ configFields:
       fr:
         label: 'Dossier des messages envoyés'
         description: 'Nom du dossier IMAP utilisé pour lire les e-mails envoyés.'
+  - key: sendingDomain
+    label: Sending domain
+    type: string
+    required: false
+    description: >-
+      Verified custom domain (e.g. example.com) allowing members to send as
+      their own Tale email address from the composer.
+    i18n:
+      de:
+        label: 'Absenderdomain'
+        description: 'Verifizierte eigene Domain (z. B. example.com), mit der Mitglieder im Composer von ihrer eigenen Tale-Adresse senden können.'
+      fr:
+        label: 'Domaine d’envoi'
+        description: 'Domaine vérifié (ex. example.com) permettant aux membres d’envoyer depuis leur propre adresse Tale dans le compositeur.'
   # Mirrored from the basic-auth username on create/update (and healed on
   # mailbox sync). Not shown in Settings — From and login are the same value.
   - key: fromAddress
