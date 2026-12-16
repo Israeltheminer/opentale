@@ -38,6 +38,7 @@ interface MockState {
     orgId: string;
     conversationId: string;
     externalMessageId: string | null;
+    credentialId?: string | null;
   }>;
   blockedSenders?: Array<{ orgId: string; email: string }>;
   onInsertMessage?: (args: {
@@ -45,6 +46,7 @@ interface MockState {
     conversationId: string;
     externalMessageId: string | null;
   }) => void;
+  onBeforeReopenUpdate?: () => void;
   onBeginRollback?: () => void;
 }
 
@@ -220,8 +222,25 @@ function sqlDouble(state: MockState): Sql {
       );
     }
 
+    if (text.startsWith("UPDATE app.conversations SET status = 'open'")) {
+      state.onBeforeReopenUpdate?.();
+      const [, id, orgId] = values;
+      const requiresClosed = text.includes("status = 'closed'");
+      for (const conv of state.conversations) {
+        if (
+          conv.id === id &&
+          conv.orgId === orgId &&
+          (!requiresClosed || conv.status === 'closed')
+        ) {
+          conv.status = 'open';
+        }
+      }
+      return Promise.resolve([]);
+    }
+
     if (text.startsWith('INSERT INTO app.conversation_messages')) {
-      const [orgId, conversationId, , , externalMessageId] = values;
+      const [orgId, conversationId, , , externalMessageId, , , credentialId] =
+        values;
       const extId =
         typeof externalMessageId === 'string' ? externalMessageId : null;
       state.onInsertMessage?.({
@@ -235,6 +254,7 @@ function sqlDouble(state: MockState): Sql {
         orgId: String(orgId),
         conversationId: String(conversationId),
         externalMessageId: extId,
+        credentialId: typeof credentialId === 'string' ? credentialId : null,
       });
       return Promise.resolve([{ id }]);
     }
@@ -606,5 +626,95 @@ describe('ingestInboundEmail', () => {
         messageId: '<err@example.com>',
       }),
     ).rejects.toThrow('other unique failure');
+  });
+
+  it('prefers exact mailbox match over default same-domain credential when credentialId is omitted', async () => {
+    const state: MockState = {
+      credentials: [
+        {
+          id: 'cred-a',
+          orgId: 'org-1',
+          connectorSlug: 'imap-smtp',
+          status: 'active',
+          config: {
+            fromAddress: 'a@acme.test',
+            sendingDomain: 'acme.test',
+          },
+        },
+        {
+          id: 'cred-b',
+          orgId: 'org-1',
+          connectorSlug: 'imap-smtp',
+          status: 'active',
+          config: {
+            fromAddress: 'b@acme.test',
+            sendingDomain: 'acme.test',
+          },
+        },
+      ],
+      members: [],
+      contacts: [],
+      conversations: [],
+      messages: [],
+    };
+    const sql = sqlDouble(state);
+
+    await ingestInboundEmail(sql, {
+      organizationId: 'org-1',
+      from: { address: 'client@example.com' },
+      to: 'B@Acme.Test',
+      subject: 'To mailbox B',
+      text: 'Hello B',
+      messageId: '<to-b@example.com>',
+    });
+
+    expect(state.messages[0]?.credentialId).toBe('cred-b');
+  });
+
+  it('does not overwrite a concurrent spam status transition when reopening a closed thread', async () => {
+    const state: MockState = {
+      credentials: [],
+      members: [],
+      contacts: [],
+      conversations: [
+        {
+          id: 'conv-closed',
+          orgId: 'org-1',
+          assigneeUserId: 'user-alice',
+          externalMessageId: 'orig@example.com',
+          status: 'closed',
+          lastMessageAt: 1000,
+          connectorName: 'imap-smtp',
+          metadata: null,
+        },
+      ],
+      messages: [
+        {
+          id: 'msg-orig',
+          orgId: 'org-1',
+          conversationId: 'conv-closed',
+          externalMessageId: 'orig@example.com',
+        },
+      ],
+      onBeforeReopenUpdate: () => {
+        // Simulate a concurrent transaction committing status = 'spam'
+        // after SELECT status read 'closed' and before UPDATE runs.
+        const conv = state.conversations[0];
+        if (conv) conv.status = 'spam';
+      },
+    };
+    const sql = sqlDouble(state);
+
+    await ingestInboundEmail(sql, {
+      organizationId: 'org-1',
+      from: { address: 'partner@external.org' },
+      to: 'alice@acme.test',
+      subject: 'Re: Closed thread',
+      text: 'Reply',
+      messageId: '<reply-race@external.org>',
+      inReplyTo: '<orig@example.com>',
+    });
+
+    expect(state.conversations[0]?.status).toBe('spam');
   });
 });

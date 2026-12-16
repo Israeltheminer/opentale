@@ -1028,7 +1028,7 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
   it('keeps Send disabled and rejects handleSend while sender discovery is still loading', async () => {
     persisted.set(`${DRAFT}-mailbox`, 'cred-acme');
     persisted.set(`${DRAFT}-sender`, 'alice@acme.test');
-    persisted.set(`${DRAFT}-team`, 'team-1');
+    persisted.set(`${DRAFT}-assignee-team`, 'team-1');
     persisted.set(`${DRAFT}-subject`, 'Pending draft');
     availableEmailSendersMock.isLoading = true;
     availableEmailSendersMock.current = [];
@@ -1157,7 +1157,7 @@ describe('ComposeEmailPane — personal & shared inboxes', () => {
     );
     await view.user.click(screen.getByRole('button', { name: 'Send body' }));
     await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
-    expect(composeMock.mock.calls[0]?.[0]?.from).toBeUndefined();
+    expect(composeMock.mock.calls[0]?.[0]?.from).toBe('support@acme.test');
     expect(composeMock.mock.calls[0]?.[0]?.credentialId).toBe(
       'cred-acme-shared',
     );

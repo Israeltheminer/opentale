@@ -713,7 +713,10 @@ function ComposeEmailDraft({
             ? { from: matchedPersonalSender.address }
             : dynamicSender && effectiveSender
               ? { from: effectiveSender }
-              : {}),
+              : selectedConnector?.sendingDomain &&
+                  selectedConnector.fromAddress
+                ? { from: selectedConnector.fromAddress }
+                : {}),
           ...(uploaded?.length ? { attachments: uploaded } : {}),
         });
         toast({ title: t('compose.sent'), variant: 'success' });

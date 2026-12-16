@@ -2,6 +2,7 @@ import type { Sql, TransactionSql } from 'postgres';
 
 import { emailDomain } from '../../../lib/shared/conversations/reply-from.ts';
 import { looksLikeEmailAddress } from '../../../lib/shared/utils/email-address.ts';
+import { storedImapFromAddress } from '../../core/connector_credentials/imap_from_address.ts';
 import { normalizeExternalMessageId } from '../../core/conversations/ingest/normalize_external_message_id.ts';
 import { isUniqueViolation } from '../../db/sql.ts';
 import { configuredSendingDomain } from './senders.ts';
@@ -155,7 +156,8 @@ export async function ingestInboundEmail(
         }
       }
 
-      // 2. Resolve the active imap-smtp credential serving the recipient domain.
+      // 2. Resolve the active imap-smtp credential: prefer an exact mailbox
+      //    address match before falling back to a domain-level credential.
       const toDomain = emailDomain(normalizedTo);
       const credRows = await tx<
         {
@@ -173,9 +175,17 @@ export async function ingestInboundEmail(
       const matchedCredential =
         args.credentialId !== undefined
           ? credRows.find((row) => row.id === args.credentialId)
-          : credRows.find(
+          : (credRows.find(
+              (row) =>
+                storedImapFromAddress({
+                  config: row.config ?? undefined,
+                })
+                  ?.trim()
+                  .toLowerCase() === normalizedTo,
+            ) ??
+            credRows.find(
               (row) => configuredSendingDomain(row.config) === toDomain,
-            );
+            ));
       const credentialId = matchedCredential?.id;
 
       // 3. Thread reply onto an existing conversation in priority order:
@@ -240,6 +250,8 @@ export async function ingestInboundEmail(
             UPDATE app.conversations
             SET status = 'open', status_changed_at_ms = ${Date.now()}
             WHERE id = ${existingConversationId}
+              AND org_id = ${args.organizationId}
+              AND status = 'closed'
           `;
         }
         existingAssigneeUserId = convRows[0]?.assigneeUserId ?? null;
