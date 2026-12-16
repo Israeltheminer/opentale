@@ -15,7 +15,7 @@ import { isUniqueViolation } from '../../db/sql.ts';
 import { ConversationError } from './service.ts';
 
 export type EmailSenderKind = 'domain' | 'address';
-export type EmailSenderScope = 'org' | 'self';
+export type EmailSenderMinRole = 'owner' | 'admin' | 'editor' | 'member';
 export type EmailSenderVerificationStatus = 'pending' | 'verified' | 'failed';
 
 export interface EmailSenderRow {
@@ -27,8 +27,7 @@ export interface EmailSenderRow {
   kind: EmailSenderKind;
   value: string;
   displayName: string | null;
-  scope: EmailSenderScope;
-  ownerUserId: string | null;
+  minRole: EmailSenderMinRole;
   verificationStatus: EmailSenderVerificationStatus;
   verificationError: string | null;
   verifiedAtMs: number | null;
@@ -64,8 +63,7 @@ const SENDER_SELECT = `
   s.kind,
   s.value,
   s.display_name AS "displayName",
-  s.scope,
-  s.owner_user_id AS "ownerUserId",
+  s.min_role AS "minRole",
   s.verification_status AS "verificationStatus",
   s.verification_error AS "verificationError",
   s.verified_at_ms::float8 AS "verifiedAtMs",
@@ -163,8 +161,7 @@ export async function createEmailSender(
     kind: EmailSenderKind;
     value: string;
     displayName?: string;
-    scope?: EmailSenderScope;
-    ownerUserId?: string;
+    minRole?: EmailSenderMinRole;
     createdBy: string;
   },
 ): Promise<EmailSenderRow> {
@@ -173,20 +170,18 @@ export async function createEmailSender(
 
   const now = Date.now();
   const id = randomUUID();
-  const scope: EmailSenderScope =
-    args.kind === 'domain' ? 'org' : (args.scope ?? 'org');
+  const minRole: EmailSenderMinRole = args.minRole ?? 'admin';
   const displayName = args.displayName?.trim() || null;
-  const ownerUserId = args.ownerUserId?.trim() || null;
 
   try {
     await sql`
       INSERT INTO app.email_senders (
         id, org_id, credential_id, kind, value, display_name,
-        scope, owner_user_id, verification_status,
+        min_role, verification_status,
         created_by, created_at_ms, updated_at_ms
       ) VALUES (
         ${id}, ${args.organizationId}, ${args.credentialId}, ${args.kind},
-        ${value}, ${displayName}, ${scope}, ${ownerUserId}, 'pending',
+        ${value}, ${displayName}, ${minRole}, 'pending',
         ${args.createdBy}, ${now}, ${now}
       )
     `;
@@ -362,25 +357,31 @@ interface VerifiedSenderRecord {
   kind: EmailSenderKind;
   value: string;
   displayName: string | null;
-  scope: EmailSenderScope;
-  ownerUserId: string | null;
+  minRole: EmailSenderMinRole;
 }
 
-function canMemberUseAddressRow(
-  row: VerifiedSenderRecord,
-  userId: string,
-  normalizedUserEmail: string | undefined,
+const ROLE_RANK: Record<string, number> = {
+  owner: 5,
+  admin: 4,
+  developer: 3,
+  editor: 2,
+  member: 1,
+};
+
+function roleMeetsMinimum(
+  memberRole: string | undefined,
+  minRole: EmailSenderMinRole,
 ): boolean {
-  if (row.scope === 'org') return true;
-  if (row.ownerUserId && row.ownerUserId === userId) return true;
-  return normalizedUserEmail !== undefined && row.value === normalizedUserEmail;
+  const callerRank = ROLE_RANK[memberRole?.toLowerCase() ?? ''] ?? 0;
+  const requiredRank = ROLE_RANK[minRole] ?? ROLE_RANK.admin;
+  return callerRank >= requiredRank;
 }
 
 /**
  * Resolve every outbound From option the logged-in user is authorized to pick
  * in the composer:
- *  1. Their own Tale account email, when it matches a verified address or domain.
- *  2. Verified org-wide shared addresses (e.g. `admin@activ.ng`).
+ *  1. Their own Tale account email, when its domain is verified.
+ *  2. Verified shared addresses whose `min_role` the member satisfies.
  *  3. Active connected mailbox addresses (IMAP/SMTP, Gmail, Outlook).
  */
 export async function resolveAvailableSendersForUser(
@@ -389,6 +390,7 @@ export async function resolveAvailableSendersForUser(
     organizationId: string;
     userId: string;
     userEmail?: string;
+    memberRole: string;
   },
 ): Promise<AvailableEmailSender[]> {
   const credentials = await sql<ActiveCredentialRow[]>`
@@ -405,8 +407,7 @@ export async function resolveAvailableSendersForUser(
   const credentialById = new Map(credentials.map((cred) => [cred.id, cred]));
   const verifiedRows = await sql<VerifiedSenderRecord[]>`
     SELECT id, credential_id AS "credentialId", kind, value,
-           display_name AS "displayName", scope,
-           owner_user_id AS "ownerUserId"
+           display_name AS "displayName", min_role AS "minRole"
     FROM app.email_senders
     WHERE org_id = ${args.organizationId}
       AND verification_status = 'verified'
@@ -436,22 +437,17 @@ export async function resolveAvailableSendersForUser(
     !isPublicEmailDomain(emailDomain(normalizedUserEmail))
   ) {
     const userDomain = emailDomain(normalizedUserEmail);
-    const matchingAddress = activeVerified.find(
-      (row) =>
-        row.kind === 'address' &&
-        row.value === normalizedUserEmail &&
-        canMemberUseAddressRow(row, args.userId, normalizedUserEmail),
-    );
     const matchingDomain = activeVerified.find(
       (row) => row.kind === 'domain' && row.value === userDomain,
     );
-    const matched = matchingAddress ?? matchingDomain;
-    if (matched) {
-      const cred = credentialById.get(matched.credentialId);
+    if (matchingDomain) {
+      const cred = credentialById.get(matchingDomain.credentialId);
       if (cred) {
         pushSender({
           address: normalizedUserEmail,
-          ...(matched.displayName ? { displayName: matched.displayName } : {}),
+          ...(matchingDomain.displayName
+            ? { displayName: matchingDomain.displayName }
+            : {}),
           credentialId: cred.id,
           connectorSlug: cred.connectorSlug,
           kind: 'user',
@@ -462,24 +458,8 @@ export async function resolveAvailableSendersForUser(
   }
 
   for (const row of activeVerified) {
-    if (row.kind !== 'address' || row.scope !== 'self') continue;
-    if (!canMemberUseAddressRow(row, args.userId, normalizedUserEmail)) {
-      continue;
-    }
-    const cred = credentialById.get(row.credentialId);
-    if (!cred) continue;
-    pushSender({
-      address: row.value,
-      ...(row.displayName ? { displayName: row.displayName } : {}),
-      credentialId: cred.id,
-      connectorSlug: cred.connectorSlug,
-      kind: 'user',
-      label: row.displayName ? `${row.displayName} <${row.value}>` : row.value,
-    });
-  }
-
-  for (const row of activeVerified) {
-    if (row.kind !== 'address' || row.scope !== 'org') continue;
+    if (row.kind !== 'address') continue;
+    if (!roleMeetsMinimum(args.memberRole, row.minRole)) continue;
     const cred = credentialById.get(row.credentialId);
     if (!cred) continue;
     pushSender({
@@ -522,6 +502,7 @@ export async function assertSenderAllowed(
     organizationId: string;
     userId: string;
     userEmail?: string;
+    memberRole: string;
     credentialId?: string;
     connectorName: string;
     from: string;
@@ -568,8 +549,7 @@ export async function assertSenderAllowed(
   // Check verified sender entries linked to this credential first.
   const verifiedRows = await sql<VerifiedSenderRecord[]>`
     SELECT id, credential_id AS "credentialId", kind, value,
-           display_name AS "displayName", scope,
-           owner_user_id AS "ownerUserId"
+           display_name AS "displayName", min_role AS "minRole"
     FROM app.email_senders
     WHERE org_id = ${args.organizationId}
       AND credential_id = ${targetCred.id}
@@ -580,13 +560,7 @@ export async function assertSenderAllowed(
     (row) => row.kind === 'address' && row.value === requested,
   );
   if (exactAddressMatch) {
-    if (
-      canMemberUseAddressRow(
-        exactAddressMatch,
-        args.userId,
-        normalizedUserEmail,
-      )
-    ) {
+    if (roleMeetsMinimum(args.memberRole, exactAddressMatch.minRole)) {
       return;
     }
     throw new ConversationError(

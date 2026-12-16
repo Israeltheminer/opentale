@@ -428,12 +428,16 @@ connectors:
       verified senders.
     kindLabel: Type
     kindDomain: Sending domain
-    kindAddress: Email address
+    kindAddress: Shared address
     valueLabel: Domain or address
     domainPlaceholder: activ.ng
     addressPlaceholder: admin@activ.ng
-    assignLabel: Allowed member
-    assignOrg: Everyone in organization (shared)
+    minRoleLabel: Minimum role
+    minRole:
+      owner: Owners only
+      admin: Admins & owners
+      editor: Editors & above
+      member: All members
     credentialLabel: SMTP mailbox
     credentialPlaceholder: Select SMTP mailbox
     add: Add sender
@@ -447,9 +451,7 @@ connectors:
       pending: Pending verification
       failed: Verification failed
     domainHint: Members whose Tale email matches @{domain} can send as themselves.
-    sharedHint: Available to all members who can compose emails.
-    assignedHint: Assigned to {member}.
-    assignedMemberFallback: assigned member
+    sharedRoleHint: "Minimum role: {role}."
     created: Sender added. Click Verify DNS once your SPF record is live.
     verifiedToast: Sender DNS verified.
     verificationFailedToast: DNS verification did not find a valid SPF record.

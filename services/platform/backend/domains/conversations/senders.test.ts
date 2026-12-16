@@ -14,7 +14,7 @@ import {
   resolveAvailableSendersForUser,
   verifyEmailSender,
   type EmailSenderKind,
-  type EmailSenderScope,
+  type EmailSenderMinRole,
   type EmailSenderVerificationStatus,
 } from './senders.ts';
 
@@ -35,8 +35,7 @@ interface StoredSender {
   kind: EmailSenderKind;
   value: string;
   displayName: string | null;
-  scope: EmailSenderScope;
-  ownerUserId: string | null;
+  minRole: EmailSenderMinRole;
   verificationStatus: EmailSenderVerificationStatus;
   verificationError: string | null;
   verifiedAtMs: number | null;
@@ -114,8 +113,7 @@ function sqlDouble(opts: {
         kind,
         value,
         displayName,
-        scope,
-        ownerUserId,
+        minRole,
         createdBy,
         createdAtMs,
         updatedAtMs,
@@ -135,8 +133,7 @@ function sqlDouble(opts: {
         kind: kind as EmailSenderKind,
         value: String(value),
         displayName: typeof displayName === 'string' ? displayName : null,
-        scope: scope as EmailSenderScope,
-        ownerUserId: typeof ownerUserId === 'string' ? ownerUserId : null,
+        minRole: minRole as EmailSenderMinRole,
         verificationStatus: 'pending',
         verificationError: null,
         verifiedAtMs: null,
@@ -263,8 +260,7 @@ describe('email senders registry & authorization', () => {
           kind: 'domain',
           value: 'activ.ng',
           displayName: null,
-          scope: 'org',
-          ownerUserId: null,
+          minRole: 'member',
           verificationStatus: 'verified',
           verificationError: null,
           verifiedAtMs: 1_000,
@@ -279,8 +275,7 @@ describe('email senders registry & authorization', () => {
           kind: 'address',
           value: 'admin@activ.ng',
           displayName: 'Activ Admin',
-          scope: 'org',
-          ownerUserId: null,
+          minRole: 'admin',
           verificationStatus: 'verified',
           verificationError: null,
           verifiedAtMs: 1_000,
@@ -295,6 +290,7 @@ describe('email senders registry & authorization', () => {
       organizationId: 'org-1',
       userId: 'u-israel',
       userEmail: 'IsraelIyanda@activ.ng',
+      memberRole: 'owner',
     });
     expect(israelSenders.map((s) => [s.kind, s.address])).toEqual([
       ['user', 'israeliyanda@activ.ng'],
@@ -307,6 +303,7 @@ describe('email senders registry & authorization', () => {
         organizationId: 'org-1',
         userId: 'u-israel',
         userEmail: 'israeliyanda@activ.ng',
+        memberRole: 'owner',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
         from: 'israeliyanda@activ.ng',
@@ -318,6 +315,7 @@ describe('email senders registry & authorization', () => {
         organizationId: 'org-1',
         userId: 'u-israel',
         userEmail: 'israeliyanda@activ.ng',
+        memberRole: 'owner',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
         from: 'admin@activ.ng',
@@ -329,6 +327,7 @@ describe('email senders registry & authorization', () => {
         organizationId: 'org-1',
         userId: 'u-israel',
         userEmail: 'israeliyanda@activ.ng',
+        memberRole: 'owner',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
         from: 'favourdowolemi@activ.ng',
@@ -339,6 +338,7 @@ describe('email senders registry & authorization', () => {
       organizationId: 'org-1',
       userId: 'u-sam',
       userEmail: 'sam@gmail.com',
+      memberRole: 'member',
     });
     expect(samSenders.some((s) => s.kind === 'user')).toBe(false);
 
@@ -347,6 +347,7 @@ describe('email senders registry & authorization', () => {
         organizationId: 'org-1',
         userId: 'u-sam',
         userEmail: 'sam@gmail.com',
+        memberRole: 'member',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
         from: 'sam@gmail.com',
@@ -407,19 +408,18 @@ describe('email senders registry & authorization', () => {
     ).rejects.toMatchObject({ code: 'public_email_domain', status: 400 });
   });
 
-  it('assigns a personal @activ.ng sender address to a Gmail-authenticated member while blocking teammates from spoofing it', async () => {
+  it('enforces min_role on shared addresses and isolates domain members to their own email', async () => {
     const { sql } = sqlDouble({
       credentials: [SMTP_CRED],
       senders: [
         {
-          id: 's-admin',
+          id: 's-domain',
           orgId: 'org-1',
           credentialId: 'cred-smtp',
-          kind: 'address',
-          value: 'admin@activ.ng',
-          displayName: 'Activ Admin',
-          scope: 'org',
-          ownerUserId: null,
+          kind: 'domain',
+          value: 'activ.ng',
+          displayName: null,
+          minRole: 'member',
           verificationStatus: 'verified',
           verificationError: null,
           verifiedAtMs: 1_000,
@@ -428,14 +428,28 @@ describe('email senders registry & authorization', () => {
           updatedAtMs: 1_000,
         },
         {
-          id: 's-favour',
+          id: 's-admin',
           orgId: 'org-1',
           credentialId: 'cred-smtp',
           kind: 'address',
-          value: 'favourdowolemi@activ.ng',
+          value: 'admin@activ.ng',
+          displayName: 'Activ Admin',
+          minRole: 'admin',
+          verificationStatus: 'verified',
+          verificationError: null,
+          verifiedAtMs: 1_000,
+          createdBy: 'u-israel',
+          createdAtMs: 1_000,
+          updatedAtMs: 1_000,
+        },
+        {
+          id: 's-hello',
+          orgId: 'org-1',
+          credentialId: 'cred-smtp',
+          kind: 'address',
+          value: 'hello@activ.ng',
           displayName: null,
-          scope: 'self',
-          ownerUserId: 'user-favour',
+          minRole: 'editor',
           verificationStatus: 'verified',
           verificationError: null,
           verifiedAtMs: 1_000,
@@ -446,47 +460,98 @@ describe('email senders registry & authorization', () => {
       ],
     });
 
+    // Favour (admin) sees her own address + admin@ + hello@
     const favourSenders = await resolveAvailableSendersForUser(sql, {
       organizationId: 'org-1',
-      userId: 'user-favour',
-      userEmail: 'favourdowolemi@gmail.com',
+      userId: 'u-favour',
+      userEmail: 'favourdowolemi@activ.ng',
+      memberRole: 'admin',
     });
     expect(favourSenders.map((s) => [s.kind, s.address])).toEqual([
       ['user', 'favourdowolemi@activ.ng'],
       ['shared', 'admin@activ.ng'],
+      ['shared', 'hello@activ.ng'],
       ['mailbox', 'hello@support.activ.ng'],
     ]);
+
+    // Editor sees hello@ but never admin@
+    const editorSenders = await resolveAvailableSendersForUser(sql, {
+      organizationId: 'org-1',
+      userId: 'u-editor',
+      userEmail: 'editor@activ.ng',
+      memberRole: 'editor',
+    });
+    expect(editorSenders.map((s) => [s.kind, s.address])).toEqual([
+      ['user', 'editor@activ.ng'],
+      ['shared', 'hello@activ.ng'],
+      ['mailbox', 'hello@support.activ.ng'],
+    ]);
+
+    // Developer ranks above editor but below admin
+    await expect(
+      assertSenderAllowed(sql, {
+        organizationId: 'org-1',
+        userId: 'u-dev',
+        userEmail: 'dev@activ.ng',
+        memberRole: 'developer',
+        credentialId: 'cred-smtp',
+        connectorName: 'imap-smtp',
+        from: 'admin@activ.ng',
+      }),
+    ).rejects.toMatchObject({ code: 'sender_not_allowed', status: 403 });
 
     await expect(
       assertSenderAllowed(sql, {
         organizationId: 'org-1',
-        userId: 'user-favour',
-        userEmail: 'favourdowolemi@gmail.com',
+        userId: 'u-dev',
+        userEmail: 'dev@activ.ng',
+        memberRole: 'developer',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
-        from: 'favourdowolemi@activ.ng',
+        from: 'hello@activ.ng',
       }),
     ).resolves.toBeUndefined();
 
-    const israelSenders = await resolveAvailableSendersForUser(sql, {
+    // Regular member sees own @activ.ng address only — neither admin@ nor hello@
+    const brownSenders = await resolveAvailableSendersForUser(sql, {
       organizationId: 'org-1',
-      userId: 'user-israel',
-      userEmail: 'israeliyanda5@gmail.com',
+      userId: 'u-brown',
+      userEmail: 'adeoluwa.adelayi@activ.ng',
+      memberRole: 'member',
     });
-    expect(israelSenders.map((s) => [s.kind, s.address])).toEqual([
-      ['shared', 'admin@activ.ng'],
+    expect(brownSenders.map((s) => [s.kind, s.address])).toEqual([
+      ['user', 'adeoluwa.adelayi@activ.ng'],
       ['mailbox', 'hello@support.activ.ng'],
     ]);
 
     await expect(
       assertSenderAllowed(sql, {
         organizationId: 'org-1',
-        userId: 'user-israel',
-        userEmail: 'israeliyanda5@gmail.com',
+        userId: 'u-brown',
+        userEmail: 'adeoluwa.adelayi@activ.ng',
+        memberRole: 'member',
         credentialId: 'cred-smtp',
         connectorName: 'imap-smtp',
-        from: 'favourdowolemi@activ.ng',
+        from: 'adeoluwa.adelayi@activ.ng',
       }),
-    ).rejects.toMatchObject({ code: 'sender_not_allowed', status: 403 });
+    ).resolves.toBeUndefined();
+
+    for (const forbidden of [
+      'admin@activ.ng',
+      'hello@activ.ng',
+      'israeliyanda@activ.ng',
+    ]) {
+      await expect(
+        assertSenderAllowed(sql, {
+          organizationId: 'org-1',
+          userId: 'u-brown',
+          userEmail: 'adeoluwa.adelayi@activ.ng',
+          memberRole: 'member',
+          credentialId: 'cred-smtp',
+          connectorName: 'imap-smtp',
+          from: forbidden,
+        }),
+      ).rejects.toMatchObject({ code: 'sender_not_allowed', status: 403 });
+    }
   });
 });

@@ -241,6 +241,7 @@ export function createConversationRoutes(deps: {
       organizationId: c.get('orgId'),
       userId: c.get('sessionBundle').user.id,
       userEmail: c.get('sessionBundle').user.email,
+      memberRole: c.get('orgMember').role,
     });
     return c.json({ senders });
   });
@@ -269,8 +270,7 @@ export function createConversationRoutes(deps: {
         kind: z.enum(['domain', 'address']),
         value: z.string().min(1).max(320),
         displayName: z.string().max(200).optional(),
-        scope: z.enum(['org', 'self']).optional(),
-        ownerUserId: z.string().max(128).optional(),
+        minRole: z.enum(['owner', 'admin', 'editor', 'member']).optional(),
       })
       .safeParse(await c.req.json());
     if (!body.success) return invalidBodyResponse(c, body.error);
@@ -283,9 +283,8 @@ export function createConversationRoutes(deps: {
         ...(body.data.displayName !== undefined
           ? { displayName: body.data.displayName }
           : {}),
-        ...(body.data.scope !== undefined ? { scope: body.data.scope } : {}),
-        ...(body.data.ownerUserId !== undefined
-          ? { ownerUserId: body.data.ownerUserId }
+        ...(body.data.minRole !== undefined
+          ? { minRole: body.data.minRole }
           : {}),
         createdBy: c.get('sessionBundle').user.id,
       });

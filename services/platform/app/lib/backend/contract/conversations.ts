@@ -37,8 +37,7 @@ export interface ConversationsContract {
       kind: 'domain' | 'address';
       value: string;
       displayName: string | null;
-      scope: 'org' | 'self';
-      ownerUserId: string | null;
+      minRole: 'owner' | 'admin' | 'editor' | 'member';
       verificationStatus: 'pending' | 'verified' | 'failed';
       verificationError: string | null;
       verifiedAtMs: number | null;
@@ -55,8 +54,7 @@ export interface ConversationsContract {
       kind: 'domain' | 'address';
       value: string;
       displayName?: string;
-      scope?: 'org' | 'self';
-      ownerUserId?: string;
+      minRole?: 'owner' | 'admin' | 'editor' | 'member';
     };
     returns: {
       id: string;
@@ -67,8 +65,7 @@ export interface ConversationsContract {
       kind: 'domain' | 'address';
       value: string;
       displayName: string | null;
-      scope: 'org' | 'self';
-      ownerUserId: string | null;
+      minRole: 'owner' | 'admin' | 'editor' | 'member';
       verificationStatus: 'pending' | 'verified' | 'failed';
       verificationError: string | null;
       verifiedAtMs: number | null;

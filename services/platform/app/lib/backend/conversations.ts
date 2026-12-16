@@ -413,9 +413,8 @@ export const conversationWriteAdapters: Record<string, WriteAdapter> = {
           ...(typeof args.displayName === 'string' && args.displayName.trim()
             ? { displayName: args.displayName.trim() }
             : {}),
-          ...(typeof args.scope === 'string' ? { scope: args.scope } : {}),
-          ...(typeof args.ownerUserId === 'string' && args.ownerUserId.trim()
-            ? { ownerUserId: args.ownerUserId.trim() }
+          ...(typeof args.minRole === 'string'
+            ? { minRole: args.minRole }
             : {}),
         },
       }).then((body) => body.sender),

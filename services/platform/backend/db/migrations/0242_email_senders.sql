@@ -7,10 +7,9 @@
 --
 -- A verified domain allows any member of the organization whose Tale account
 -- email belongs to that domain to send as their own address (never as another
--- member's address). A verified address with `scope = 'org'` allows any editor+
--- in the organization to send from that shared address; `scope = 'self'`
--- restricts it to the member whose account email matches `value` or
--- `owner_user_id`.
+-- member's address). A verified address (`kind = 'address'`) is a shared sender
+-- restricted by `min_role` (`owner` | `admin` | `editor` | `member`, defaulting
+-- to `admin`).
 --
 -- Written by the Settings -> Connectors -> Email Senders endpoints
 -- (`domains/conversations/senders.ts`); read by the composer's sender picker
@@ -30,8 +29,7 @@ CREATE TABLE IF NOT EXISTS app.email_senders (
   -- always stored trimmed and lowercased. Unique per org + kind.
   value text NOT NULL,
   display_name text,
-  scope text NOT NULL DEFAULT 'org' CHECK (scope IN ('org', 'self')),
-  owner_user_id text,
+  min_role text NOT NULL DEFAULT 'admin' CHECK (min_role IN ('owner', 'admin', 'editor', 'member')),
   verification_status text NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'failed')),
   verification_error text,
   verified_at_ms bigint,

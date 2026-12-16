@@ -247,16 +247,17 @@ threads are unchanged. `CONV-R15` is the API mirror-close rule, not this.
 
 ## Outbound sender verification
 
-### CONV-R25 · A member sends as themselves only on a verified domain or address
+### CONV-R25 · A member sends as themselves on a verified domain, or as a role-gated shared address
 
 When an organization registers and verifies a sending domain (such as `activ.ng`) against an
 active SMTP mailbox, any member whose Tale account email is on that domain can pick and send
-from their own address. Shared verified addresses (such as `admin@activ.ng`) are available to
-any member who can compose, while sending from another teammate's personal address or an
-unverified domain is refused (`sender_not_allowed`).
+from their own address. Shared verified addresses (such as `admin@activ.ng`) require the
+caller's organization role to meet `min_role` (`owner`, `admin`, `editor`, or `member`,
+defaulting to `admin`). Sending from another teammate's personal address, an unverified domain,
+or a shared address above the member's role is refused (`sender_not_allowed`).
 
-- **Example**: Israel (`israeliyanda@activ.ng`) belongs to an org with verified `activ.ng` and `admin@activ.ng` → he sees both in his From list and is refused if he tries `favourdowolemi@activ.ng`.
-- **Example**: Sam (`sam@gmail.com`) belongs to the same org → neither `sam@gmail.com` nor `israeliyanda@activ.ng` is offered, and sending as either is refused.
+- **Example**: Israel (`israeliyanda@activ.ng`, `owner`) and Favour (`favourdowolemi@activ.ng`, `admin`) belong to an org with verified `activ.ng` and `admin@activ.ng` (`min_role = 'admin'`) → each sees their own `@activ.ng` email plus `admin@activ.ng`, and is refused if trying to send as the other teammate.
+- **Example**: Brown (`adeoluwa.adelayi@activ.ng`, `member`) belongs to the same org → sees `adeoluwa.adelayi@activ.ng` only, does not see `admin@activ.ng`, and sending as `admin@activ.ng` or `israeliyanda@activ.ng` is refused.
 
 ## Routing
 

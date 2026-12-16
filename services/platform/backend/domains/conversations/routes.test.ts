@@ -853,7 +853,7 @@ describe('conversations route — every write door checks the role', () => {
 
   // A pattern that stops matching would make the gate assertion vacuous.
   it('finds the write doors', () => {
-    expect(writeRoutes.length).toBe(14);
+    expect(writeRoutes.length).toBe(17);
   });
 
   it('gates all of them but the admin-only assignment pair', () => {
@@ -861,7 +861,8 @@ describe('conversations route — every write door checks the role', () => {
       .filter(
         ({ path, next }) =>
           !ADMIN_ONLY_IN_SERVICE.has(path) &&
-          !next.includes("viewerCanWrite(c.get('orgMember').role)"),
+          !next.includes("viewerCanWrite(c.get('orgMember').role)") &&
+          !next.includes("viewerIsAdmin(c.get('orgMember').role)"),
       )
       .map(({ door }) => door);
 

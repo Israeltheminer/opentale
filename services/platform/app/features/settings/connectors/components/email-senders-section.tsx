@@ -15,7 +15,6 @@ import { CheckCircle2, MailCheck, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { SettingsSection } from '@/app/features/settings/components/settings-section';
-import { useMembers } from '@/app/features/settings/organization/hooks/queries';
 import type { ItemOf } from '@/app/lib/backend/contract';
 import { useT } from '@/lib/i18n/client';
 
@@ -27,6 +26,16 @@ import {
 } from '../hooks/email-senders';
 
 type CredentialRow = ItemOf<'connector_credentials/queries:listCredentials'>;
+type MinRole = 'owner' | 'admin' | 'editor' | 'member';
+
+function isMinRole(value: string): value is MinRole {
+  return (
+    value === 'owner' ||
+    value === 'admin' ||
+    value === 'editor' ||
+    value === 'member'
+  );
+}
 
 export function EmailSendersSection({
   organizationId,
@@ -45,7 +54,6 @@ export function EmailSendersSection({
     [credentials],
   );
   const sendersQuery = useEmailSenders(organizationId);
-  const { members } = useMembers(organizationId);
   const createSender = useCreateEmailSender();
   const verifySender = useVerifyEmailSender();
   const deleteSender = useDeleteEmailSender();
@@ -53,7 +61,7 @@ export function EmailSendersSection({
   const [kind, setKind] = useState<'domain' | 'address'>('domain');
   const [value, setValue] = useState('');
   const [credentialId, setCredentialId] = useState('');
-  const [assignee, setAssignee] = useState('__org__');
+  const [minRole, setMinRole] = useState<MinRole>('admin');
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -93,42 +101,32 @@ export function EmailSendersSection({
     [smtpCredentials],
   );
 
-  const memberByUserId = useMemo(
-    () => new Map((members ?? []).map((member) => [member.userId, member])),
-    [members],
-  );
-
-  const assigneeOptions = useMemo<SearchableSelectOption[]>(
+  const minRoleOptions = useMemo<SearchableSelectOption[]>(
     () => [
-      { value: '__org__', label: t('connectors.emailSenders.assignOrg') },
-      ...(members ?? []).map((member) => ({
-        value: member.userId,
-        label: member.displayName || member.email || member.userId,
-        description:
-          member.displayName && member.email ? member.email : undefined,
-      })),
+      { value: 'owner', label: t('connectors.emailSenders.minRole.owner') },
+      { value: 'admin', label: t('connectors.emailSenders.minRole.admin') },
+      { value: 'editor', label: t('connectors.emailSenders.minRole.editor') },
+      { value: 'member', label: t('connectors.emailSenders.minRole.member') },
     ],
-    [members, t],
+    [t],
   );
 
   const handleAdd = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = value.trim();
     if (!trimmed || !credentialId) return;
-    const isAssignedMember = kind === 'address' && assignee !== '__org__';
     createSender.mutate(
       {
         organizationId,
         credentialId,
         kind,
         value: trimmed,
-        scope: isAssignedMember ? 'self' : 'org',
-        ...(isAssignedMember ? { ownerUserId: assignee } : {}),
+        ...(kind === 'address' ? { minRole } : {}),
       },
       {
         onSuccess: () => {
           setValue('');
-          setAssignee('__org__');
+          setMinRole('admin');
           toast({
             title: t('connectors.emailSenders.created'),
             variant: 'success',
@@ -210,7 +208,7 @@ export function EmailSendersSection({
                   onValueChange={(next) => {
                     if (next === 'domain' || next === 'address') {
                       setKind(next);
-                      if (next === 'domain') setAssignee('__org__');
+                      if (next === 'domain') setMinRole('admin');
                     }
                   }}
                   options={kindOptions}
@@ -229,11 +227,13 @@ export function EmailSendersSection({
                 />
                 {kind === 'address' && (
                   <SearchableSelect
-                    label={t('connectors.emailSenders.assignLabel')}
-                    value={assignee}
-                    onValueChange={(next) => setAssignee(next || '__org__')}
-                    options={assigneeOptions}
-                    aria-label={t('connectors.emailSenders.assignLabel')}
+                    label={t('connectors.emailSenders.minRoleLabel')}
+                    value={minRole}
+                    onValueChange={(next) => {
+                      if (isMinRole(next)) setMinRole(next);
+                    }}
+                    options={minRoleOptions}
+                    aria-label={t('connectors.emailSenders.minRoleLabel')}
                   />
                 )}
                 <SearchableSelect
@@ -315,23 +315,11 @@ export function EmailSendersSection({
                         ? t('connectors.emailSenders.domainHint', {
                             domain: sender.value,
                           })
-                        : sender.scope === 'self'
-                          ? t('connectors.emailSenders.assignedHint', {
-                              member: (() => {
-                                const assignedMember = sender.ownerUserId
-                                  ? memberByUserId.get(sender.ownerUserId)
-                                  : undefined;
-                                return (
-                                  assignedMember?.displayName ||
-                                  assignedMember?.email ||
-                                  sender.ownerUserId ||
-                                  t(
-                                    'connectors.emailSenders.assignedMemberFallback',
-                                  )
-                                );
-                              })(),
-                            })
-                          : t('connectors.emailSenders.sharedHint')}
+                        : t('connectors.emailSenders.sharedRoleHint', {
+                            role: t(
+                              `connectors.emailSenders.minRole.${sender.minRole}`,
+                            ),
+                          })}
                       {sender.credentialName
                         ? ` · ${sender.credentialName}`
                         : ''}

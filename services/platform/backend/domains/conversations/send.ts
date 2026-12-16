@@ -863,6 +863,7 @@ export async function composeEmailConversation(
       ...(args.actor.email !== undefined
         ? { userEmail: args.actor.email }
         : {}),
+      memberRole: args.actor.role,
       ...(args.credentialId !== undefined
         ? { credentialId: args.credentialId }
         : {}),
