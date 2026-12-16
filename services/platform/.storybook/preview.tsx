@@ -29,9 +29,6 @@ sb.mock(import('../app/features/automations/hooks/mutations.ts'), {
 sb.mock(import('../app/features/settings/branding/hooks/mutations.ts'), {
   spy: true,
 });
-sb.mock(import('../app/features/settings/connectors/hooks/email-senders.ts'), {
-  spy: true,
-});
 sb.mock(import('../app/features/settings/governance/hooks/mutations.ts'), {
   spy: true,
 });

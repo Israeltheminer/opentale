@@ -418,48 +418,6 @@ connectors:
   vendorFilterLabel: Connector
   invalidPort: Enter an integer port from 1 to 65535.
   invalidEmailAddress: Enter an email address, such as support@example.com.
-  emailSenders:
-    title: Verified email senders
-    description: >-
-      Allow team members to send as their own email address or shared
-      organization addresses through a connected SMTP mailbox.
-    noSmtpCredential: >-
-      Connect an active IMAP / SMTP Mailbox credential above before adding
-      verified senders.
-    kindLabel: Type
-    kindDomain: Sending domain
-    kindAddress: Shared address
-    valueLabel: Domain or address
-    domainPlaceholder: activ.ng
-    addressPlaceholder: admin@activ.ng
-    minRoleLabel: Minimum role
-    minRole:
-      owner: Owners only
-      admin: Admins & owners
-      editor: Editors & above
-      member: All members
-    credentialLabel: SMTP mailbox
-    credentialPlaceholder: Select SMTP mailbox
-    add: Add sender
-    adding: Adding…
-    verify: Verify DNS
-    verifying: Verifying…
-    delete: Remove
-    empty: No verified domains or shared sender addresses configured yet.
-    status:
-      verified: Verified
-      pending: Pending verification
-      failed: Verification failed
-    domainHint: Members whose Tale email matches @{domain} can send as themselves.
-    sharedRoleHint: "Minimum role: {role}."
-    created: Sender added. Click Verify DNS once your SPF record is live.
-    verifiedToast: Sender DNS verified.
-    verificationFailedToast: DNS verification did not find a valid SPF record.
-    deleted: Sender removed.
-    createFailed: Could not add email sender
-    verifyFailed: Could not verify email sender
-    deleteFailed: Could not remove email sender
-    loadFailed: Could not load verified email senders.
   catalog:
     emptyBody: >-
       This deployment ships no connector files. Check that the config root

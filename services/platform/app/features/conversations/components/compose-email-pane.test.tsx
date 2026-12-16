@@ -14,12 +14,14 @@ import { ComposeEmailPane } from './compose-email-pane';
 import type { AttachedFile } from './message-editor/types';
 
 const availableEmailSendersMock = vi.hoisted(() => ({
+  error: undefined as unknown,
+  retry: vi.fn(),
   current: [] as Array<{
     address: string;
     displayName?: string;
     credentialId: string;
     connectorSlug: string;
-    kind: 'user' | 'shared' | 'mailbox';
+    kind: 'user' | 'mailbox';
     label: string;
   }>,
 }));
@@ -69,7 +71,8 @@ vi.mock('../hooks/use-available-email-senders', () => ({
   useAvailableEmailSenders: () => ({
     senders: availableEmailSendersMock.current,
     isLoading: false,
-    error: undefined,
+    error: availableEmailSendersMock.error,
+    retry: availableEmailSendersMock.retry,
   }),
 }));
 
@@ -229,6 +232,8 @@ const abilities = {
 beforeEach(() => {
   editorSendFailedMock.mockClear();
   availableEmailSendersMock.current = [];
+  availableEmailSendersMock.error = undefined;
+  availableEmailSendersMock.retry.mockClear();
 });
 
 afterEach(() => {
@@ -846,7 +851,7 @@ describe('ComposeEmailPane — a send in flight', () => {
   });
 });
 
-describe('ComposeEmailPane — verified user & shared email senders', () => {
+describe('ComposeEmailPane — personal & shared inboxes', () => {
   const DRAFT = 'compose-user-1-org-1';
 
   beforeEach(() => {
@@ -855,9 +860,9 @@ describe('ComposeEmailPane — verified user & shared email senders', () => {
     emailConnectorsMock.error = undefined;
     emailConnectorsMock.current = [
       {
-        credentialId: 'cred-smtp',
+        credentialId: 'cred-support',
         slug: 'imap-smtp',
-        title: 'Resend Relay',
+        title: 'General Support',
         type: 'imap_smtp',
         fromAddress: 'hello@support.activ.ng',
       },
@@ -865,25 +870,17 @@ describe('ComposeEmailPane — verified user & shared email senders', () => {
     availableEmailSendersMock.current = [
       {
         address: 'israeliyanda@activ.ng',
-        credentialId: 'cred-smtp',
+        credentialId: 'cred-activ',
         connectorSlug: 'imap-smtp',
         kind: 'user',
         label: 'israeliyanda@activ.ng',
       },
       {
-        address: 'admin@activ.ng',
-        displayName: 'Activ Admin',
-        credentialId: 'cred-smtp',
-        connectorSlug: 'imap-smtp',
-        kind: 'shared',
-        label: 'Activ Admin <admin@activ.ng>',
-      },
-      {
         address: 'hello@support.activ.ng',
-        credentialId: 'cred-smtp',
+        credentialId: 'cred-support',
         connectorSlug: 'imap-smtp',
         kind: 'mailbox',
-        label: 'Resend Relay <hello@support.activ.ng>',
+        label: 'General Support <hello@support.activ.ng>',
       },
     ];
   });
@@ -892,7 +889,7 @@ describe('ComposeEmailPane — verified user & shared email senders', () => {
     cleanup();
   });
 
-  it('auto-selects the logged-in user verified email and lets them switch to a shared sender in the From dropdown', async () => {
+  it('defaults to personal email, hides Assign to from DOM, and places Inbox before Assign to for shared mailboxes', async () => {
     const onSent = vi.fn();
     const view = render(
       <AbilityContext.Provider value={abilities.admin}>
@@ -905,38 +902,119 @@ describe('ComposeEmailPane — verified user & shared email senders', () => {
       </AbilityContext.Provider>,
     );
 
-    const fromTrigger = screen.getByRole('button', { name: /From/i });
-    expect(fromTrigger).toHaveTextContent('israeliyanda@activ.ng');
+    const inboxTrigger = screen.getByRole('button', { name: /Inbox/i });
+    expect(inboxTrigger).toHaveTextContent('israeliyanda@activ.ng');
+    expect(screen.queryByLabelText('Assign to')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /From/i })).toBeNull();
 
-    await view.user.click(fromTrigger);
-    expect(screen.getByText('Your email')).toBeVisible();
-    expect(screen.getByText('Shared & mailbox addresses')).toBeVisible();
-    expect(screen.getByText('Activ Admin <admin@activ.ng>')).toBeVisible();
-
-    await view.user.click(screen.getByText('Activ Admin <admin@activ.ng>'));
-    expect(screen.getByRole('button', { name: /From/i })).toHaveTextContent(
-      'Activ Admin <admin@activ.ng>',
-    );
-
+    // Send directly as personal mail: pins assignee to self with no team.
     await view.user.type(
       screen.getByPlaceholderText("What's this about?"),
-      'Partnership update',
+      'Direct note',
     );
     await checkAccessibility(view.container);
 
     await view.user.click(screen.getByRole('button', { name: 'Send body' }));
     await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
-
     expect(composeMock).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: 'org-1',
         connectorName: 'imap-smtp',
-        credentialId: 'cred-smtp',
-        from: 'admin@activ.ng',
-        subject: 'Partnership update',
+        credentialId: 'cred-activ',
+        assigneeUserId: 'user-1',
+        from: 'israeliyanda@activ.ng',
+        subject: 'Direct note',
       }),
     );
+    expect(composeMock.mock.calls[0]?.[0]?.assigneeTeamId).toBeUndefined();
     await vi.waitFor(() => expect(onSent).toHaveBeenCalledWith('c-new'));
-    expect(persisted.has(`${DRAFT}-subject`)).toBe(false);
+  });
+
+  it('shows Assign to after Inbox when switching from personal mail to a shared inbox', async () => {
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.queryByLabelText('Assign to')).toBeNull();
+
+    await view.user.click(screen.getByRole('button', { name: /Inbox/i }));
+    expect(screen.getAllByText('Personal').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Shared inboxes')).toBeVisible();
+    expect(screen.getByText('General Support')).toBeVisible();
+
+    await view.user.click(screen.getByText('General Support'));
+
+    const inboxField = screen.getByRole('button', { name: /Inbox/i });
+    const assignField = screen.getByRole('button', { name: /Assign to/i });
+    expect(inboxField).toHaveTextContent('General Support');
+    expect(
+      inboxField.compareDocumentPosition(assignField) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await view.user.type(
+      screen.getByPlaceholderText("What's this about?"),
+      'Support inquiry',
+    );
+    await checkAccessibility(view.container);
+
+    await view.user.click(screen.getByRole('button', { name: 'Send body' }));
+    await vi.waitFor(() => expect(composeMock).toHaveBeenCalledTimes(1));
+    expect(composeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialId: 'cred-support',
+        connectorName: 'imap-smtp',
+        from: 'hello@support.activ.ng',
+        subject: 'Support inquiry',
+      }),
+    );
+  });
+
+  it('preserves an SMTP-only personal credential during reconciliation and blocks send if sender query fails', async () => {
+    persisted.set(`${DRAFT}-mailbox`, 'cred-activ');
+    persisted.set(`${DRAFT}-sender`, 'israeliyanda@activ.ng');
+
+    const view = render(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(screen.getByRole('button', { name: /Inbox/i })).toHaveTextContent(
+      'israeliyanda@activ.ng',
+    );
+    expect(persisted.get(`${DRAFT}-mailbox`)).toBe('cred-activ');
+
+    availableEmailSendersMock.error = new Error('senders down');
+    view.rerender(
+      <AbilityContext.Provider value={abilities.admin}>
+        <ComposeEmailPane
+          organizationId="org-1"
+          initialContactId="contact-1"
+          onClose={vi.fn()}
+          onSent={vi.fn()}
+        />
+      </AbilityContext.Provider>,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: 'Email connection unavailable' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send body' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 });

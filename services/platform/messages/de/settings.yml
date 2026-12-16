@@ -429,48 +429,6 @@ connectors:
   vendorFilterLabel: Connector
   invalidPort: Gib eine ganze Zahl zwischen 1 und 65535 ein.
   invalidEmailAddress: Gib eine E-Mail-Adresse ein, etwa support@example.com.
-  emailSenders:
-    title: Verifizierte E-Mail-Absender
-    description: >-
-      Erlaube Teammitgliedern, über ein verbundenes SMTP-Postfach mit ihrer
-      eigenen E-Mail-Adresse oder geteilten Organisationsadressen zu senden.
-    noSmtpCredential: >-
-      Verbinde oben zuerst ein aktives IMAP-/SMTP-Postfach, bevor du
-      verifizierte Absender hinzufügst.
-    kindLabel: Typ
-    kindDomain: Absenderdomain
-    kindAddress: Geteilte Adresse
-    valueLabel: Domain oder Adresse
-    domainPlaceholder: activ.ng
-    addressPlaceholder: admin@activ.ng
-    minRoleLabel: Mindestrolle
-    minRole:
-      owner: Nur Eigentümer
-      admin: Admins & Eigentümer
-      editor: Editoren & höher
-      member: Alle Mitglieder
-    credentialLabel: SMTP-Postfach
-    credentialPlaceholder: SMTP-Postfach wählen
-    add: Absender hinzufügen
-    adding: Wird hinzugefügt…
-    verify: DNS prüfen
-    verifying: Wird geprüft…
-    delete: Entfernen
-    empty: Noch keine verifizierten Domains oder geteilten Absenderadressen eingerichtet.
-    status:
-      verified: Verifiziert
-      pending: Ausstehend
-      failed: Prüfung fehlgeschlagen
-    domainHint: Mitglieder mit einer Tale-Adresse unter @{domain} können mit ihrer eigenen Adresse senden.
-    sharedRoleHint: "Mindestrolle: {role}."
-    created: Absender hinzugefügt. Klicke auf DNS prüfen, sobald der SPF-Eintrag aktiv ist.
-    verifiedToast: Absender-DNS verifiziert.
-    verificationFailedToast: Die DNS-Prüfung hat keinen gültigen SPF-Eintrag gefunden.
-    deleted: Absender entfernt.
-    createFailed: E-Mail-Absender konnte nicht hinzugefügt werden
-    verifyFailed: E-Mail-Absender konnte nicht geprüft werden
-    deleteFailed: E-Mail-Absender konnte nicht entfernt werden
-    loadFailed: Verifizierte E-Mail-Absender konnten nicht geladen werden.
   catalog:
     emptyBody: >-
       Dieses Deployment liefert keine Connector-Dateien. Prüfe, ob das

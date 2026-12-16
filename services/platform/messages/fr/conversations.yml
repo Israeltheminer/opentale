@@ -57,13 +57,11 @@ compose:
   contactExistsSelected: Déjà un contact — sélectionné
   inboxLabel: Boîte
   inboxPlaceholder: Sélectionne une boîte
+  inboxSearch: Rechercher une boîte
+  inboxPersonalSection: Personnel
+  inboxSharedSection: Boîtes partagées
+  inboxPersonalBadge: Personnel
   fromLabel: Expéditeur
-  fromPlaceholder: Sélectionner une adresse d’expéditeur
-  fromSearch: Rechercher des adresses d’expéditeur
-  fromEmpty: Aucune adresse d’expéditeur disponible
-  fromYourSection: Ton e-mail
-  fromSharedSection: Adresses partagées et boîtes
-  fromYouBadge: Toi
   fromDomainHint: N'importe quelle adresse sur {domain}
   fromLocalPlaceholder: support
   from: 'Expéditeur : {from}'

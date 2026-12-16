@@ -10,8 +10,9 @@ export function useAvailableEmailSenders(organizationId: string): {
   senders: AvailableEmailSenderOption[];
   isLoading: boolean;
   error: unknown;
+  retry: () => void;
 } {
-  const { data, isLoading, error } = useBackendQuery(
+  const { data, isLoading, error, refetch } = useBackendQuery(
     'conversations/queries:availableEmailSenders',
     organizationId ? { organizationId } : 'skip',
   );
@@ -19,5 +20,8 @@ export function useAvailableEmailSenders(organizationId: string): {
     senders: data ?? EMPTY_SENDERS,
     isLoading,
     error,
+    retry: () => {
+      void refetch();
+    },
   };
 }

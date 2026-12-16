@@ -114,6 +114,20 @@ configFields:
       fr:
         label: 'Dossier des messages envoyés'
         description: 'Nom du dossier IMAP utilisé pour lire les e-mails envoyés.'
+  - key: sendingDomain
+    label: Sending domain
+    type: string
+    required: false
+    description: >-
+      Verified custom domain (e.g. activ.ng) allowing members to send as their
+      own Tale email address from the composer.
+    i18n:
+      de:
+        label: 'Absenderdomain'
+        description: 'Verifizierte eigene Domain (z. B. activ.ng), mit der Mitglieder im Composer von ihrer eigenen Tale-Adresse senden können.'
+      fr:
+        label: 'Domaine d’envoi'
+        description: 'Domaine vérifié (ex. activ.ng) permettant aux membres d’envoyer depuis leur propre adresse Tale dans le compositeur.'
   # Mirrored from the basic-auth username on create/update (and healed on
   # mailbox sync). Not shown in Settings — From and login are the same value.
   - key: fromAddress

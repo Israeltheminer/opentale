@@ -95,8 +95,9 @@ const TEAM_PREFIX = 'team:';
 const PEOPLE_HEADER = '__people_header__';
 const TEAM_HEADER = '__team_header__';
 const UNASSIGN_TEAM = '__unassign_team__';
-const FROM_YOUR_HEADER = '__from_your_header__';
-const FROM_SHARED_HEADER = '__from_shared_header__';
+const PERSONAL_INBOX_PREFIX = 'personal::';
+const PERSONAL_INBOX_HEADER = '__inbox_personal_header__';
+const SHARED_INBOX_HEADER = '__inbox_shared_header__';
 
 /** Stable module-level empty array for `usePersistedState` initial values. */
 const EMPTY_RECIPIENTS: string[] = [];
@@ -178,8 +179,17 @@ function ComposeEmailDraft({
     error: connectorsError,
     retry: retryConnectors,
   } = useEmailConnectors(organizationId);
-  const { senders: availableSenders } =
-    useAvailableEmailSenders(organizationId);
+  const {
+    senders: availableSenders,
+    isLoading: sendersLoading,
+    error: sendersError,
+    retry: retrySenders,
+  } = useAvailableEmailSenders(organizationId);
+  const combinedReadError = connectorsError ?? sendersError;
+  const retryEmailRead = () => {
+    void retryConnectors();
+    retrySenders();
+  };
   const { mutateAsync: composeEmail } = useComposeEmailConversation({
     errorToast: false,
   });
@@ -333,155 +343,163 @@ function ComposeEmailDraft({
     if (initialContactId) setContactId(initialContactId);
   }, [initialContactId, setContactId]);
 
-  const selectedConnector = useMemo(
-    () => emailConnectors.find((i) => i.credentialId === mailboxId) ?? null,
-    [emailConnectors, mailboxId],
+  const personalSenders = useMemo(
+    () => availableSenders.filter((s) => s.kind === 'user'),
+    [availableSenders],
   );
 
-  // Once mailboxes load: keep the persisted mailbox only if it can still send.
-  // Otherwise resume a legacy draft on its connector's only mailbox, else
-  // auto-select the sole mailbox (or clear when there's a choice to make). A
-  // mailbox that went away takes its sender override with it.
+  const sharedInboxes = useMemo(() => {
+    const byCredId = new Map(emailConnectors.map((c) => [c.credentialId, c]));
+    for (const s of availableSenders) {
+      if (s.kind !== 'mailbox' || byCredId.has(s.credentialId)) continue;
+      byCredId.set(s.credentialId, {
+        credentialId: s.credentialId,
+        slug: s.connectorSlug,
+        title: s.label.replace(/\s*<[^>]+>$/, '') || s.address,
+        type: s.connectorSlug === 'imap-smtp' ? 'imap_smtp' : 'oauth',
+        fromAddress: s.address,
+      });
+    }
+    return [...byCredId.values()];
+  }, [emailConnectors, availableSenders]);
+
+  const selectedConnector = useMemo(
+    () => sharedInboxes.find((i) => i.credentialId === mailboxId) ?? null,
+    [sharedInboxes, mailboxId],
+  );
+
+  const matchedPersonalSender = useMemo(() => {
+    if (personalSenders.length === 0) return null;
+    const normalized = senderAddress.trim().toLowerCase();
+    if (!normalized) return null;
+    return (
+      personalSenders.find(
+        (s) =>
+          s.credentialId === mailboxId &&
+          s.address.toLowerCase() === normalized,
+      ) ?? null
+    );
+  }, [personalSenders, mailboxId, senderAddress]);
+
+  const isPersonalSelected = matchedPersonalSender !== null;
+
+  // Once mailboxes and personal senders load: preserve any persisted valid
+  // credential (including SMTP-only personal credentials). Otherwise resume a
+  // legacy draft, else default to the member's personal email when available,
+  // or auto-select the sole shared inbox.
   useEffect(() => {
-    if (connectorsLoading || connectorsError) return;
     if (
-      mailboxId !== '' &&
-      emailConnectors.some((i) => i.credentialId === mailboxId)
+      connectorsLoading ||
+      connectorsError ||
+      sendersLoading ||
+      sendersError
     ) {
       return;
     }
-    const onLegacySlug = emailConnectors.filter((i) => i.slug === legacyInbox);
-    const next =
-      onLegacySlug.length === 1
-        ? onLegacySlug[0]
-        : emailConnectors.length === 1
-          ? emailConnectors[0]
-          : undefined;
+    const mailboxKnown =
+      mailboxId !== '' &&
+      (sharedInboxes.some((i) => i.credentialId === mailboxId) ||
+        personalSenders.some((s) => s.credentialId === mailboxId));
+    if (mailboxKnown) {
+      return;
+    }
+    const onLegacySlug = sharedInboxes.filter((i) => i.slug === legacyInbox);
     if (legacyInbox !== '') clearLegacyInbox();
     if (mailboxId !== '') clearSenderAddress();
-    setMailboxId(next?.credentialId ?? '');
+    if (onLegacySlug.length === 1 && onLegacySlug[0]) {
+      setMailboxId(onLegacySlug[0].credentialId);
+      return;
+    }
+    if (personalSenders[0]) {
+      setMailboxId(personalSenders[0].credentialId);
+      setSenderAddress(personalSenders[0].address);
+      return;
+    }
+    setMailboxId(
+      sharedInboxes.length === 1 && sharedInboxes[0]
+        ? sharedInboxes[0].credentialId
+        : '',
+    );
   }, [
     connectorsLoading,
     connectorsError,
-    emailConnectors,
+    sendersLoading,
+    sendersError,
+    sharedInboxes,
+    personalSenders,
     mailboxId,
     legacyInbox,
     setMailboxId,
+    setSenderAddress,
     clearLegacyInbox,
     clearSenderAddress,
   ]);
 
-  const hasVerifiedSenders = useMemo(
-    () =>
-      availableSenders.some((s) => s.kind === 'user' || s.kind === 'shared'),
-    [availableSenders],
-  );
-
-  const selectedVerifiedSender = useMemo(() => {
-    if (!hasVerifiedSenders) return null;
-    const normalized = senderAddress.trim().toLowerCase();
-    if (!normalized) return null;
-    return (
-      availableSenders.find(
-        (s) =>
-          s.credentialId === mailboxId &&
-          s.address.toLowerCase() === normalized,
-      ) ??
-      availableSenders.find((s) => s.address.toLowerCase() === normalized) ??
-      null
-    );
-  }, [hasVerifiedSenders, availableSenders, mailboxId, senderAddress]);
-
-  // Auto-select the user's own verified email when opening a fresh draft.
-  useEffect(() => {
-    if (!hasVerifiedSenders || connectorsLoading || connectorsError) return;
-    if (selectedVerifiedSender || senderAddress.trim() !== '') return;
-    const preferred =
-      availableSenders.find((s) => s.kind === 'user') ??
-      (availableSenders.length === 1 ? availableSenders[0] : undefined);
-    if (!preferred) return;
-    setMailboxId(preferred.credentialId);
-    setSenderAddress(preferred.address);
-  }, [
-    hasVerifiedSenders,
-    connectorsLoading,
-    connectorsError,
-    selectedVerifiedSender,
-    senderAddress,
-    availableSenders,
-    setMailboxId,
-    setSenderAddress,
-  ]);
-
-  const fromOptions = useMemo<SearchableSelectOption[]>(() => {
-    if (!hasVerifiedSenders) return [];
+  const inboxOptions = useMemo<SearchableSelectOption[]>(() => {
     const options: SearchableSelectOption[] = [];
-    const userSenders = availableSenders.filter((s) => s.kind === 'user');
-    const otherSenders = availableSenders.filter((s) => s.kind !== 'user');
-    if (userSenders.length > 0) {
+    if (personalSenders.length > 0) {
       options.push({
-        value: FROM_YOUR_HEADER,
-        label: t('compose.fromYourSection'),
+        value: PERSONAL_INBOX_HEADER,
+        label: t('compose.inboxPersonalSection'),
         isSectionHeader: true,
       });
-      for (const sender of userSenders) {
+      for (const sender of personalSenders) {
         options.push({
-          value: `${sender.credentialId}::${sender.address}`,
+          value: `${PERSONAL_INBOX_PREFIX}${sender.credentialId}::${sender.address}`,
           label: sender.address,
           labelBadge: (
             <Badge variant="outline" className="text-[10px]">
-              {t('compose.fromYouBadge')}
+              {t('compose.inboxPersonalBadge')}
             </Badge>
           ),
         });
       }
-    }
-    if (otherSenders.length > 0) {
-      options.push({
-        value: FROM_SHARED_HEADER,
-        label: t('compose.fromSharedSection'),
-        isSectionHeader: true,
-      });
-      for (const sender of otherSenders) {
+      if (sharedInboxes.length > 0) {
         options.push({
-          value: `${sender.credentialId}::${sender.address}`,
-          label: sender.label,
+          value: SHARED_INBOX_HEADER,
+          label: t('compose.inboxSharedSection'),
+          isSectionHeader: true,
         });
       }
     }
+    for (const inbox of sharedInboxes) {
+      options.push({
+        value: inbox.credentialId,
+        label: inbox.title,
+        description: inbox.fromAddress,
+      });
+    }
     return options;
-  }, [hasVerifiedSenders, availableSenders, t]);
+  }, [personalSenders, sharedInboxes, t]);
 
-  // Sender is an OVERRIDE over the inbox's configured address: empty means "use
-  // the inbox default", so switching inbox (which clears the override) falls
-  // back cleanly without an effect that could clobber a restored override.
+  // Sender override for shared mailboxes: empty means "use the inbox default".
   const senderDefault = selectedConnector?.fromAddress ?? '';
   const senderInputValue = senderAddress || senderDefault;
-  // Only the local part is editable; the domain is fixed to the inbox's and
-  // shown as a badge, so the address can never leave the verified domain.
   const senderLocalPart = senderInputValue.replace(/@.*/, '');
-  const effectiveSender = hasVerifiedSenders
-    ? (selectedVerifiedSender?.address ?? '')
+  const effectiveSender = matchedPersonalSender
+    ? matchedPersonalSender.address
     : senderAddress.trim() || senderDefault;
   const dynamicSender =
-    !hasVerifiedSenders && supportsDynamicSender(selectedConnector);
+    !isPersonalSelected && supportsDynamicSender(selectedConnector);
   const senderDomain = senderDefault ? emailDomain(senderDefault) : '';
-  const senderValid = hasVerifiedSenders
-    ? Boolean(selectedVerifiedSender)
+  const senderValid = isPersonalSelected
+    ? true
     : !dynamicSender || isSenderAddressValid(effectiveSender, senderDomain);
 
-  const effectiveConnector = selectedVerifiedSender
+  const effectiveConnector = matchedPersonalSender
     ? {
-        credentialId: selectedVerifiedSender.credentialId,
-        slug: selectedVerifiedSender.connectorSlug,
+        credentialId: matchedPersonalSender.credentialId,
+        slug: matchedPersonalSender.connectorSlug,
       }
     : selectedConnector;
 
   const hasEmailConnector =
-    emailConnectors.length > 0 || availableSenders.length > 0;
+    sharedInboxes.length > 0 || personalSenders.length > 0;
+  const showInboxPicker =
+    personalSenders.length > 0 || sharedInboxes.length > 1;
   const hasRecipients = Boolean(contactId || toEmails.length > 0);
   const canSend = Boolean(
-    !connectorsError &&
+    !combinedReadError &&
     hasRecipients &&
     effectiveConnector &&
     subject.trim() &&
@@ -489,19 +507,23 @@ function ComposeEmailDraft({
     senderValid,
   );
 
-  const handleInboxChange = (credentialId: string) => {
-    setMailboxId(credentialId);
+  const handleInboxChange = (selectedValue: string) => {
+    if (
+      selectedValue === PERSONAL_INBOX_HEADER ||
+      selectedValue === SHARED_INBOX_HEADER
+    ) {
+      return;
+    }
+    if (selectedValue.startsWith(PERSONAL_INBOX_PREFIX)) {
+      const rest = selectedValue.slice(PERSONAL_INBOX_PREFIX.length);
+      const sep = rest.indexOf('::');
+      if (sep === -1) return;
+      setMailboxId(rest.slice(0, sep));
+      setSenderAddress(rest.slice(sep + 2));
+      return;
+    }
+    setMailboxId(selectedValue);
     clearSenderAddress();
-  };
-
-  const handleVerifiedSenderChange = (encoded: string) => {
-    if (encoded === FROM_YOUR_HEADER || encoded === FROM_SHARED_HEADER) return;
-    const sep = encoded.indexOf('::');
-    if (sep === -1) return;
-    const nextCredId = encoded.slice(0, sep);
-    const nextAddress = encoded.slice(sep + 2);
-    setMailboxId(nextCredId);
-    setSenderAddress(nextAddress);
   };
 
   const clearDraftFields = useCallback(() => {
@@ -608,7 +630,7 @@ function ComposeEmailDraft({
     attachments?: AttachedFile[],
     sourceMarkdown?: string,
   ): Promise<boolean | void> => {
-    if (connectorsError) {
+    if (combinedReadError) {
       throw new Error(t('compose.emailConnectorReadError'));
     }
     if (!hasRecipients || !effectiveConnector || !subject.trim()) return;
@@ -657,10 +679,16 @@ function ComposeEmailDraft({
           subject: subject.trim(),
           content: message,
           ...(sourceMarkdown ? { sourceMarkdown } : {}),
-          ...(assigneeUserId ? { assigneeUserId } : {}),
-          ...(assigneeTeamId ? { assigneeTeamId } : {}),
-          ...(hasVerifiedSenders && selectedVerifiedSender
-            ? { from: selectedVerifiedSender.address }
+          ...(isPersonalSelected
+            ? user?.userId
+              ? { assigneeUserId: user.userId }
+              : {}
+            : {
+                ...(assigneeUserId ? { assigneeUserId } : {}),
+                ...(assigneeTeamId ? { assigneeTeamId } : {}),
+              }),
+          ...(matchedPersonalSender
+            ? { from: matchedPersonalSender.address }
             : dynamicSender && effectiveSender
               ? { from: effectiveSender }
               : {}),
@@ -763,88 +791,111 @@ function ComposeEmailDraft({
 
               <VisibleRecipientsBanner to={composeTo} cc={ccEmails} />
 
-              <SearchableSelect
-                label={t('compose.assignLabel')}
-                id={assignTriggerId}
-                // Two dimensions can be selected at once, so there is no single
-                // controlled value — current picks are marked via optionAction.
-                value={null}
-                onValueChange={handleAssignChange}
-                options={assigneeOptions}
-                disabled={!canReassign || isSending}
-                open={assignOpen}
-                onOpenChange={setAssignOpen}
-                placeholder={t('compose.assignPlaceholder')}
-                searchPlaceholder={t('compose.assignSearch')}
-                emptyText={t('header.noAssignees')}
-                aria-label={t('compose.assignLabel')}
-                trigger={
-                  <button
-                    type="button"
-                    id={assignTriggerId}
-                    disabled={!canReassign || isSending}
-                    className={selectTriggerClasses()}
-                  >
-                    <span
-                      className={cn(
-                        'truncate',
-                        !assignTriggerLabel && 'text-muted-foreground',
-                      )}
-                    >
-                      {assignTriggerLabel ?? t('compose.assignPlaceholder')}
-                    </span>
-                    <ChevronDown
-                      className="size-4 shrink-0 opacity-50"
-                      aria-hidden="true"
-                    />
-                  </button>
-                }
-                optionAction={(opt) => {
-                  if (opt.value.startsWith(USER_PREFIX)) {
-                    const uid = opt.value.slice(USER_PREFIX.length);
-                    return (
-                      <span className="flex items-center gap-1.5">
-                        {assigneeUserId === uid && (
-                          <Check className="text-primary size-4 shrink-0" />
-                        )}
-                        <AssigneeAvatar
-                          assigneeType="user"
-                          assigneeId={uid}
-                          name={opt.label}
-                        />
-                      </span>
-                    );
-                  }
-                  if (opt.value.startsWith(TEAM_PREFIX)) {
-                    const tid = opt.value.slice(TEAM_PREFIX.length);
-                    return (
-                      <span className="flex items-center gap-1.5">
-                        {assigneeTeamId === tid && (
-                          <Check className="text-primary size-4 shrink-0" />
-                        )}
-                        <Users
-                          className="text-muted-foreground size-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                      </span>
-                    );
-                  }
-                  return null;
-                }}
-                footer={
-                  assigneeTeamId ? (
-                    <Button
+              {!connectorsLoading &&
+                !combinedReadError &&
+                hasEmailConnector &&
+                showInboxPicker && (
+                  <SearchableSelect
+                    label={t('compose.inboxLabel')}
+                    required
+                    value={
+                      matchedPersonalSender
+                        ? `${PERSONAL_INBOX_PREFIX}${matchedPersonalSender.credentialId}::${matchedPersonalSender.address}`
+                        : mailboxId || null
+                    }
+                    onValueChange={handleInboxChange}
+                    disabled={isSending}
+                    options={inboxOptions}
+                    placeholder={t('compose.inboxPlaceholder')}
+                    searchPlaceholder={t('compose.inboxSearch')}
+                    aria-label={t('compose.inboxLabel')}
+                  />
+                )}
+
+              {!isPersonalSelected && (
+                <SearchableSelect
+                  label={t('compose.assignLabel')}
+                  id={assignTriggerId}
+                  // Two dimensions can be selected at once, so there is no single
+                  // controlled value — current picks are marked via optionAction.
+                  value={null}
+                  onValueChange={handleAssignChange}
+                  options={assigneeOptions}
+                  disabled={!canReassign || isSending}
+                  open={assignOpen}
+                  onOpenChange={setAssignOpen}
+                  placeholder={t('compose.assignPlaceholder')}
+                  searchPlaceholder={t('compose.assignSearch')}
+                  emptyText={t('header.noAssignees')}
+                  aria-label={t('compose.assignLabel')}
+                  trigger={
+                    <button
                       type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => handleAssignChange(UNASSIGN_TEAM)}
+                      id={assignTriggerId}
+                      disabled={!canReassign || isSending}
+                      className={selectTriggerClasses()}
                     >
-                      {t('header.unassignTeam')}
-                    </Button>
-                  ) : undefined
-                }
-              />
+                      <span
+                        className={cn(
+                          'truncate',
+                          !assignTriggerLabel && 'text-muted-foreground',
+                        )}
+                      >
+                        {assignTriggerLabel ?? t('compose.assignPlaceholder')}
+                      </span>
+                      <ChevronDown
+                        className="size-4 shrink-0 opacity-50"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  }
+                  optionAction={(opt) => {
+                    if (opt.value.startsWith(USER_PREFIX)) {
+                      const uid = opt.value.slice(USER_PREFIX.length);
+                      return (
+                        <span className="flex items-center gap-1.5">
+                          {assigneeUserId === uid && (
+                            <Check className="text-primary size-4 shrink-0" />
+                          )}
+                          <AssigneeAvatar
+                            assigneeType="user"
+                            assigneeId={uid}
+                            name={opt.label}
+                          />
+                        </span>
+                      );
+                    }
+                    if (opt.value.startsWith(TEAM_PREFIX)) {
+                      const tid = opt.value.slice(TEAM_PREFIX.length);
+                      return (
+                        <span className="flex items-center gap-1.5">
+                          {assigneeTeamId === tid && (
+                            <Check className="text-primary size-4 shrink-0" />
+                          )}
+                          <Users
+                            className="text-muted-foreground size-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      );
+                    }
+                    return null;
+                  }}
+                  footer={
+                    assigneeTeamId ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="w-full justify-start"
+                        onClick={() => handleAssignChange(UNASSIGN_TEAM)}
+                      >
+                        {t('header.unassignTeam')}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )}
 
               <Input
                 label={t('compose.subject')}
@@ -855,10 +906,9 @@ function ComposeEmailDraft({
                 disabled={isSending}
               />
 
-              {/* Sending details — demoted below the message fields when an
-                  inbox exists; the missing-connector case is a banner, not a
-                  muted label, so send being off is obvious. */}
-              {connectorsLoading ? null : connectorsError ? (
+              {/* Sending details — error banner, missing connector alert, or
+                  shared-mailbox From override when not sending from personal mail. */}
+              {connectorsLoading ? null : combinedReadError ? (
                 <Alert
                   variant="warning"
                   live="assertive"
@@ -869,7 +919,7 @@ function ComposeEmailDraft({
                     type="button"
                     size="sm"
                     className="mt-3"
-                    onClick={() => void retryConnectors()}
+                    onClick={retryEmailRead}
                   >
                     {t('compose.retryEmailConnectorRead')}
                   </Button>
@@ -901,74 +951,34 @@ function ComposeEmailDraft({
                     </Button>
                   ) : null}
                 </Alert>
-              ) : hasVerifiedSenders ? (
-                <SearchableSelect
-                  label={t('compose.fromLabel')}
-                  required
-                  value={
-                    selectedVerifiedSender
-                      ? `${selectedVerifiedSender.credentialId}::${selectedVerifiedSender.address}`
-                      : null
-                  }
-                  onValueChange={handleVerifiedSenderChange}
-                  disabled={isSending}
-                  options={fromOptions}
-                  placeholder={t('compose.fromPlaceholder')}
-                  searchPlaceholder={t('compose.fromSearch')}
-                  emptyText={t('compose.fromEmpty')}
-                  aria-label={t('compose.fromLabel')}
-                />
-              ) : (
-                <>
-                  {emailConnectors.length > 1 && (
-                    <SearchableSelect
-                      label={t('compose.inboxLabel')}
-                      required
-                      value={mailboxId || null}
-                      onValueChange={handleInboxChange}
-                      disabled={isSending}
-                      options={emailConnectors.map((i) => ({
-                        value: i.credentialId,
-                        label: i.title,
-                        description: i.fromAddress,
-                      }))}
-                      placeholder={t('compose.inboxPlaceholder')}
-                      aria-label={t('compose.inboxLabel')}
-                    />
-                  )}
-
-                  {selectedConnector &&
-                    (dynamicSender ? (
-                      <Input
-                        label={t('compose.fromLabel')}
-                        required
-                        value={senderLocalPart}
-                        onChange={(event) =>
-                          setSenderAddress(
-                            senderFromLocalPart(
-                              event.target.value,
-                              senderDomain,
-                            ),
-                          )
-                        }
-                        suffix={`@${senderDomain}`}
-                        description={t('compose.fromDomainHint', {
-                          domain: senderDomain,
-                        })}
-                        placeholder={t('compose.fromLocalPlaceholder')}
-                        disabled={isSending}
-                      />
-                    ) : (
-                      <Text variant="muted">
-                        {t('compose.from', {
-                          from: selectedConnector.fromAddress
-                            ? `${selectedConnector.title} <${selectedConnector.fromAddress}>`
-                            : selectedConnector.title,
-                        })}
-                      </Text>
-                    ))}
-                </>
-              )}
+              ) : !isPersonalSelected && selectedConnector ? (
+                dynamicSender ? (
+                  <Input
+                    label={t('compose.fromLabel')}
+                    required
+                    value={senderLocalPart}
+                    onChange={(event) =>
+                      setSenderAddress(
+                        senderFromLocalPart(event.target.value, senderDomain),
+                      )
+                    }
+                    suffix={`@${senderDomain}`}
+                    description={t('compose.fromDomainHint', {
+                      domain: senderDomain,
+                    })}
+                    placeholder={t('compose.fromLocalPlaceholder')}
+                    disabled={isSending}
+                  />
+                ) : (
+                  <Text variant="muted">
+                    {t('compose.from', {
+                      from: selectedConnector.fromAddress
+                        ? `${selectedConnector.title} <${selectedConnector.fromAddress}>`
+                        : selectedConnector.title,
+                    })}
+                  </Text>
+                )
+              ) : null}
             </Stack>
           </div>
         </Stack>
